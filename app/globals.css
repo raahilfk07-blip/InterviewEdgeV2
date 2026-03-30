@@ -1,0 +1,84 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: #FFFDF5;
+  --foreground: #1E293B;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-body), 'Plus Jakarta Sans', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4, .font-heading {
+  font-family: var(--font-heading), 'Outfit', system-ui, sans-serif;
+  letter-spacing: -0.01em;
+}
+
+::selection {
+  background: rgba(139, 92, 246, 0.2);
+  color: #1E293B;
+}
+
+video.mirrored {
+  transform: scaleX(-1);
+}
+
+.recording-ring {
+  animation: recordingPulse 1.5s ease-in-out infinite;
+}
+
+.dot-pattern {
+  background-image: radial-gradient(circle, #cbd5e1 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* Shared “studio” cards — matches landing (border-2 + pop shadow) */
+.panel {
+  border: 2px solid #1e293b;
+  background: #ffffff;
+  box-shadow: 4px 4px 0px 0px #1e293b;
+  border-radius: 1.25rem;
+}
+
+.btn-pop {
+  transition: all 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.btn-pop:hover {
+  transform: translate(-2px, -2px);
+  box-shadow: 6px 6px 0px 0px #1E293B;
+}
+
+.btn-pop:active {
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px 0px 0px #1E293B;
+}
+
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: #F1F5F9; }
+::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #94A3B8; }
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-pop, .btn-pop:hover, .btn-pop:active {
+    transition: none;
+    transform: none;
+  }
+  .animate-wiggle, .animate-float, .animate-bounce-in, .animate-pop-in {
+    animation: none;
+  }
+}
+

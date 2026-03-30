@@ -1,0 +1,7 @@
+# https://docs.netlify.com/frameworks/next-js/overview/
+# If build fails: Netlify UI → Site configuration → Build settings → leave Publish directory BLANK.
+[build]
+  command = "npm run build"
+
+[[plugins]]
+  package = "@netlify/plugin-nextjs"

@@ -1,0 +1,839 @@
+'use client'
+
+import { useState, useEffect, useRef, useCallback, Suspense } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { Eye, EyeOff, Mic, MicOff, Square, AlertCircle, Loader2, CheckCircle2, Volume2 } from 'lucide-react'
+import clsx from 'clsx'
+import { CountdownTimer } from '@/components/CountdownTimer'
+import { useEyeContact } from '@/hooks/useEyeContact'
+import { getQuestion, getRandomQuestion } from '@/lib/questions'
+import { getCVQuestion } from '@/lib/cv-questions-store'
+import { speak, preloadVoices, stop as stopTTS } from '@/lib/tts'
+import { AIInterviewer } from '@/components/AIInterviewer'
+import { getInterviewerVoiceIdForSession } from '@/lib/interviewer-voice'
+import { buildLiveInterviewUtterance, questionVoiceAgent } from '@/lib/interviewer-utterance'
+import { resetInterviewerSessionIdentity } from '@/lib/interviewer-session'
+import { sessionStore } from '@/lib/session-store'
+import { fetchWithRetry } from '@/lib/api-client'
+import type { Question, AnalysisResult } from '@/lib/types'
+
+type Phase = 'loading' | 'idle' | 'prep' | 'recording' | 'processing' | 'error'
+type ProcessingStep = 'uploading' | 'transcribing' | 'analysing' | 'done'
+
+function getSupportedMimeType(): string {
+  const types = [
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm',
+    'video/mp4',
+  ]
+  return types.find((t) => MediaRecorder.isTypeSupported(t)) ?? ''
+}
+
+// ── TTS helper ───────────────────────────────────────────────────────────────
+function speakText(
+  text: string,
+  voiceId?: string,
+  onEnd?: () => void,
+  onError?: (error: string) => void
+): () => void {
+  return speak({ text, voiceId, preferProvider: false, onEnd, onError })
+}
+
+function SessionPage() {
+  const router = useRouter()
+  const params = useSearchParams()
+
+  const [phase, setPhase] = useState<Phase>('loading')
+  const [showEyePrompt, setShowEyePrompt] = useState(false)
+  const notLookingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [question, setQuestion] = useState<Question | null>(null)
+  const [processingStep, setProcessingStep] = useState<ProcessingStep>('uploading')
+  const [processingLong, setProcessingLong] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string>('')
+  const [recordingDuration, setRecordingDuration] = useState(0)
+  const [cameraReady, setCameraReady] = useState(false)
+  const [micMuted, setMicMuted] = useState(false)
+  const [prepDone, setPrepDone] = useState(false)
+  const [aiSpeaking, setAiSpeaking] = useState(false)
+  const [ttsComplete, setTtsComplete] = useState(false)
+  const [voiceWarning, setVoiceWarning] = useState('')
+
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const chunksRef = useRef<Blob[]>([])
+  const streamRef = useRef<MediaStream | null>(null)
+  const durationTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const recordingStartRef = useRef<number>(0)
+  const ttsStopRef = useRef<(() => void) | null>(null)  // kept for cleanup
+  const processingRef = useRef(false)
+
+  const isRecording = phase === 'recording'
+  /** Track gaze during prep too so the badge and bottom status reflect reality before you hit Record. */
+  const isEyeTrackingActive = phase === 'prep' || phase === 'recording'
+  const agent = question ? questionVoiceAgent(question) : null
+
+  const { modelsLoaded, loadError: eyeLoadError, isLooking, eyeContactPercent, reset, getPercent, getGazeTimeline } =
+    useEyeContact(videoRef, isEyeTrackingActive)
+
+  // Preload TTS voices early so they're ready when prep phase starts
+  useEffect(() => {
+    preloadVoices()
+  }, [])
+
+  // New interview run → fresh 50/50 gender + random display name for the AI interviewer
+  useEffect(() => {
+    resetInterviewerSessionIdentity()
+  }, [])
+
+  // ── Eye contact prompt — fires after 1s of not looking (prep + recording)
+  useEffect(() => {
+    if (!isEyeTrackingActive || !modelsLoaded) {
+      if (notLookingTimerRef.current) clearTimeout(notLookingTimerRef.current)
+      setShowEyePrompt(false)
+      return
+    }
+
+    if (isLooking) {
+      if (notLookingTimerRef.current) clearTimeout(notLookingTimerRef.current)
+      notLookingTimerRef.current = null
+      setShowEyePrompt(false)
+    } else {
+      if (!notLookingTimerRef.current) {
+        notLookingTimerRef.current = setTimeout(() => setShowEyePrompt(true), 1000)
+      }
+    }
+
+    return () => {
+      if (notLookingTimerRef.current) clearTimeout(notLookingTimerRef.current)
+    }
+  }, [isLooking, isEyeTrackingActive, modelsLoaded])
+
+  // ── Load question ──────────────────────────────────────────────────────────
+  useEffect(() => {
+    const qId = params.get('questionId')
+    const type = params.get('type') as Parameters<typeof getRandomQuestion>[0]
+    const rawCategory = params.get('category')
+
+    const cat =
+      rawCategory && rawCategory !== 'Any'
+        ? (rawCategory as Parameters<typeof getRandomQuestion>[1])
+        : undefined
+    let q = qId ? getQuestion(qId) : getRandomQuestion(type ?? undefined, cat)
+    if (!q && qId) {
+      q = getCVQuestion(qId) ?? undefined
+    }
+
+    if (!q) {
+      setErrorMsg('Could not find a question. Please go back and try again.')
+      setPhase('error')
+      return
+    }
+
+    setQuestion(q)
+    setPhase('idle')
+  }, [params])
+
+  // ── Request camera ─────────────────────────────────────────────────────────
+  const requestCamera = useCallback(async (): Promise<boolean> => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+        audio: true,
+      })
+      streamRef.current = stream
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream
+        videoRef.current.play().catch(() => {})
+      }
+      setCameraReady(true)
+      return true
+    } catch (err) {
+      const error = err as DOMException
+      if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
+        setErrorMsg('Camera access was denied. Please allow camera and microphone permissions in your browser settings, then refresh the page.')
+      } else if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
+        setErrorMsg('No camera or microphone found. Please connect a camera and refresh the page.')
+      } else if (error.name === 'NotReadableError' || error.name === 'TrackStartError') {
+        setErrorMsg('Your camera is in use by another application. Close other apps using the camera and try again.')
+      } else {
+        setErrorMsg('Could not access your camera. Please check your permissions and try again.')
+      }
+      setPhase('error')
+      return false
+    }
+  }, [])
+
+  function stopInterview() {
+    const confirmed = window.confirm('Stop this interview and return to setup? Your current recording will be discarded.')
+    if (!confirmed) return
+    stopTTS()
+    if (durationTimerRef.current) clearInterval(durationTimerRef.current)
+    if (notLookingTimerRef.current) clearTimeout(notLookingTimerRef.current)
+    setShowEyePrompt(false)
+    if (mediaRecorderRef.current?.state === 'recording') {
+      mediaRecorderRef.current.stop()
+    }
+    streamRef.current?.getTracks().forEach((t) => t.stop())
+    router.push('/interview')
+  }
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return
+      if (!(phase === 'prep' || phase === 'recording')) return
+      e.preventDefault()
+      stopInterview()
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [phase])
+
+  const cameraRequestedRef = useRef(false)
+  useEffect(() => {
+    if (!question || cameraRequestedRef.current) return
+    cameraRequestedRef.current = true
+    requestCamera()
+  }, [question, requestCamera])
+
+  useEffect(() => {
+    return () => {
+      streamRef.current?.getTracks().forEach((t) => t.stop())
+      if (mediaRecorderRef.current?.state === 'recording') {
+        mediaRecorderRef.current.stop()
+      }
+      if (durationTimerRef.current) clearInterval(durationTimerRef.current)
+      stopTTS()
+    }
+  }, [])
+
+  // ── Mute / unmute mic ──────────────────────────────────────────────────────
+  function toggleMic() {
+    streamRef.current?.getAudioTracks().forEach((t) => {
+      t.enabled = !t.enabled
+    })
+    setMicMuted((m) => !m)
+  }
+
+  // ── Start prep — AI speaks the question ───────────────────────────────────
+  async function startPrep() {
+    if (!question) return
+    if (!streamRef.current || streamRef.current.getVideoTracks().every((t) => t.readyState !== 'live')) {
+      const ok = await requestCamera()
+      if (!ok) return
+    }
+    setPhase('prep')
+    setPrepDone(false)
+    setTtsComplete(false)
+    setAiSpeaking(true)
+
+    const intro = buildLiveInterviewUtterance(question, questionVoiceAgent(question))
+    const voiceId = getInterviewerVoiceIdForSession()
+    ttsStopRef.current = speakText(
+      intro,
+      voiceId,
+      () => {
+        setAiSpeaking(false)
+        setTtsComplete(true)
+      },
+      (err) => {
+        if (err.toLowerCase().includes('fallback')) {
+          setVoiceWarning('Using browser voice fallback.')
+          return
+        }
+        setAiSpeaking(false)
+      }
+    )
+    // also wire into the module-level stop so cleanup always works
+  }
+
+  // ── Prep complete → begin recording ───────────────────────────────────────
+  const startRecording = useCallback(async () => {
+    const hasLiveVideoTrack =
+      !!streamRef.current &&
+      streamRef.current.getVideoTracks().some((t) => t.readyState === 'live')
+    if (!hasLiveVideoTrack || !cameraReady) {
+      const ok = await requestCamera()
+      if (!ok) return
+    }
+    if (!streamRef.current) return
+    if (mediaRecorderRef.current?.state === 'recording') return
+
+    reset() // reset eye contact counters for this new recording
+
+    chunksRef.current = []
+    const mimeType = getSupportedMimeType()
+    const mr = new MediaRecorder(streamRef.current, {
+      mimeType,
+      videoBitsPerSecond: 500_000,
+      audioBitsPerSecond: 128_000,
+    } as MediaRecorderOptions)
+
+    mr.ondataavailable = (e) => {
+      if (e.data.size > 0) chunksRef.current.push(e.data)
+    }
+
+    mediaRecorderRef.current = mr
+    // Short timeslice so the first chunk arrives well before 1s — avoids empty chunks if user stops early
+    mr.start(250)
+    recordingStartRef.current = Date.now()
+    setPhase('recording')
+    setRecordingDuration(0)
+    stopTTS()
+
+    durationTimerRef.current = setInterval(() => {
+      setRecordingDuration(Math.floor((Date.now() - recordingStartRef.current) / 1000))
+    }, 1000)
+  }, [cameraReady, reset, requestCamera])
+
+  const handlePrepComplete = useCallback(() => {
+    setTimeout(() => {
+      setPrepDone(true)
+      startRecording()
+    }, 0)
+  }, [startRecording])
+
+  // ── Stop recording → process ───────────────────────────────────────────────
+  const stopAndProcess = useCallback(async () => {
+    if (!mediaRecorderRef.current || !question) return
+    if (processingRef.current) return
+    processingRef.current = true
+
+    try {
+    if (durationTimerRef.current) clearInterval(durationTimerRef.current)
+    const elapsedSec = (Date.now() - recordingStartRef.current) / 1000
+    // Never send 0s — breaks WPM and analyse prompts; sub-second answers still count as 1s minimum
+    const duration = Math.max(1, Math.ceil(elapsedSec))
+    // Use ref-based percent to avoid stale closure
+    const finalEyeContactPercent = getPercent()
+    const gazeTimeline = getGazeTimeline()
+
+    setPhase('processing')
+    setProcessingStep('uploading')
+    setProcessingLong(false)
+    const longTimer = setTimeout(() => setProcessingLong(true), 15000)
+
+    const mr = mediaRecorderRef.current
+    if (mr.state === 'recording') {
+      try {
+        mr.requestData()
+      } catch {
+        /* ignore */
+      }
+    }
+    mr.stop()
+    await new Promise<void>((resolve) => {
+      mr.onstop = () => resolve()
+    })
+
+    const blob = new Blob(chunksRef.current, { type: chunksRef.current[0]?.type ?? 'video/webm' })
+
+    // Whisper file size guard (25MB limit)
+    if (blob.size > 24 * 1024 * 1024) {
+      clearTimeout(longTimer)
+      setErrorMsg('Recording is too large for transcription. Please keep answers under 90 seconds.')
+      setPhase('error')
+      return
+    }
+
+    if (blob.size === 0) {
+      clearTimeout(longTimer)
+      setErrorMsg('No camera data was captured. Record for at least one second, then stop.')
+      setPhase('error')
+      return
+    }
+
+    sessionStore.setVideoBlob(blob)
+    const videoUrl = URL.createObjectURL(blob)
+    const responseId = Date.now().toString()
+
+    // Upload to R2 in background — non-blocking, parallel with transcription
+    let videoKey: string | undefined
+    const uploadPromise = fetch('/api/upload-video', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ responseId, contentType: blob.type }),
+    })
+      .then(async (res) => {
+        if (!res.ok) return
+        const { uploadUrl, videoKey: key } = await res.json()
+        videoKey = key
+        await fetch(uploadUrl, { method: 'PUT', body: blob, headers: { 'Content-Type': blob.type } })
+      })
+      .catch(() => {}) // silent — video upload failure never breaks the flow
+
+    try {
+      setProcessingStep('transcribing')
+      const formData = new FormData()
+      formData.append('video', blob, 'recording.webm')
+      const tRes = await fetchWithRetry('/api/transcribe', { method: 'POST', body: formData }, 1, 90000)
+      const tData = await tRes.json()
+      if (!tRes.ok || tData.error) throw new Error(tData.error || 'Transcription failed')
+      const transcript: string = tData.transcript
+
+      if (!transcript || !transcript.trim()) {
+        const analysis: AnalysisResult = {
+          contentScore: 0,
+          structureScore: 0,
+          communicationScore: 0,
+          overallScore: 0,
+          strengths: [],
+          improvements: ['No audible response was detected. Speak clearly for at least 20-30 seconds and answer in a structured way.'],
+          fillerWords: {},
+          fillerCount: 0,
+          wordsPerMinute: 0,
+          keyPointsCovered: [],
+          keyPointsMissed: question.keyPoints,
+          timestampedFeedback: [],
+          summary: 'No speech was detected in your recording, so we could not evaluate your answer.',
+          modelComparison: 'A top candidate would provide a clear, structured verbal response that addresses the key points directly.',
+        }
+
+        clearTimeout(longTimer)
+        setProcessingStep('done')
+        await uploadPromise
+        sessionStore.setResponse({
+          id: responseId,
+          question,
+          videoUrl,
+          transcript: '',
+          analysis,
+          eyeContactPercent: finalEyeContactPercent,
+          duration,
+          gazeTimeline,
+          ...(videoKey ? { videoKey } : {}),
+          createdAt: new Date().toISOString(),
+        } as Parameters<typeof sessionStore.setResponse>[0])
+        await new Promise((r) => setTimeout(r, 600))
+        router.push(`/feedback?id=${responseId}`)
+        return
+      }
+
+      setProcessingStep('analysing')
+      const aRes = await fetchWithRetry('/api/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          question: question.text,
+          transcript,
+          duration,
+          modelAnswer: question.modelAnswer || 'No model answer available for CV-based questions. Evaluate based on the key points and general quality of the answer.',
+          keyPoints: question.keyPoints,
+          eyeContactPercent: finalEyeContactPercent,
+          interviewType: question.type,
+          questionCategory: question.category,
+          firm: question.firm || undefined,
+        }),
+      }, 1, 60000)
+      const aData = await aRes.json()
+      if (!aRes.ok || aData.error) throw new Error(aData.error || 'Analysis failed')
+      const analysis: AnalysisResult = aData
+
+      clearTimeout(longTimer)
+      setProcessingStep('done')
+
+      // Wait for the R2 upload (ran in parallel — usually already done by now)
+      await uploadPromise
+
+      sessionStore.setResponse({
+        id: responseId,
+        question,
+        videoUrl,
+        transcript,
+        analysis,
+        eyeContactPercent: finalEyeContactPercent,
+        duration,
+        gazeTimeline,
+        ...(videoKey ? { videoKey } : {}),
+        createdAt: new Date().toISOString(),
+      } as Parameters<typeof sessionStore.setResponse>[0])
+
+      await new Promise((r) => setTimeout(r, 600))
+      router.push(`/feedback?id=${responseId}`)
+    } catch (err) {
+      clearTimeout(longTimer)
+      const msg = err instanceof Error ? err.message : 'Processing failed'
+      setErrorMsg(msg)
+      setPhase('error')
+    }
+    } finally {
+      processingRef.current = false
+    }
+  }, [question, getPercent, getGazeTimeline, router])
+
+  const handleAnswerTimerComplete = useCallback(() => {
+    if (phase === 'recording') stopAndProcess()
+  }, [phase, stopAndProcess])
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // RENDER
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  if (phase === 'loading') {
+    return (
+      <div className="flex h-[calc(100dvh-4rem)] items-center justify-center bg-[#07090f]">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    )
+  }
+
+  if (phase === 'error') {
+    return (
+      <div className="flex h-[calc(100dvh-4rem)] flex-col items-center justify-center gap-6 bg-[#07090f] px-4">
+        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-danger/15">
+          <AlertCircle className="h-8 w-8 text-danger" />
+        </div>
+        <div className="text-center">
+          <h2 className="mb-2 text-xl font-bold text-white">Something went wrong</h2>
+          <p className="max-w-md text-slate-400">{errorMsg}</p>
+        </div>
+        <button
+          onClick={() => router.push('/interview')}
+          className="rounded-xl bg-primary px-6 py-3 font-semibold text-white hover:bg-primary-light"
+        >
+          Back to Setup
+        </button>
+        <button
+          onClick={async () => {
+            setErrorMsg('')
+            setPhase('idle')
+            await requestCamera()
+          }}
+          className="rounded-xl border border-white/20 px-6 py-3 font-semibold text-slate-300 hover:text-white"
+        >
+          Retry Camera
+        </button>
+      </div>
+    )
+  }
+
+  if (phase === 'processing') {
+    return (
+      <div className="flex h-[calc(100dvh-4rem)] flex-col items-center justify-center gap-6 overflow-hidden bg-[#07090f] px-4">
+        <div className="h-20 w-20 rounded-2xl bg-primary/15 flex items-center justify-center">
+          <Loader2 className="h-10 w-10 animate-spin text-primary" />
+        </div>
+        <div className="text-center">
+          <h2 className="mb-8 text-2xl font-black text-white">Analysing your answer…</h2>
+          <div className="flex flex-col gap-3 text-left min-w-[240px]">
+            {PROCESSING_STEPS.map((s) => (
+              <ProcessingRow
+                key={s.key}
+                label={s.label}
+                state={
+                  processingStep === s.key
+                    ? 'active'
+                    : PROCESSING_ORDER.indexOf(processingStep) > PROCESSING_ORDER.indexOf(s.key)
+                    ? 'done'
+                    : 'pending'
+                }
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  // ── Main: Zoom-call layout ─────────────────────────────────────────────────
+  return (
+    <div className="flex h-[calc(100dvh-4rem)] max-h-[calc(100dvh-4rem)] flex-col overflow-hidden bg-[#07090f]">
+      {/* Top bar */}
+      <div className="flex shrink-0 items-center justify-between border-b border-white/10 bg-[#0b0f18]/70 px-3 py-2 backdrop-blur-sm sm:px-6 sm:py-2.5">
+        <div className="flex items-center gap-3">
+          <span className="text-xs font-semibold text-slate-400">Live interview</span>
+          {voiceWarning && (
+            <span className="rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[10px] font-semibold text-warning">
+              {voiceWarning}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          {(phase === 'prep' || phase === 'recording') && (
+            <button
+              onClick={stopInterview}
+              className="rounded-full border border-danger/50 bg-danger/20 px-3 py-1 text-xs font-bold text-danger hover:bg-danger/30"
+            >
+              Stop Interview
+            </button>
+          )}
+          {phase === 'recording' && (
+            <span className="flex items-center gap-1.5 rounded-full bg-danger/20 px-3 py-1 text-xs font-bold text-danger">
+              <span className="h-1.5 w-1.5 rounded-full bg-danger animate-pulse" />
+              {String(Math.floor(recordingDuration / 60)).padStart(2, '0')}:
+              {String(recordingDuration % 60).padStart(2, '0')}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Video grid — equal split, no page scroll */}
+      <div className="grid min-h-0 flex-1 grid-rows-2 gap-2 p-2 sm:gap-3 sm:p-3 lg:grid-cols-2 lg:grid-rows-1">
+        {/* AI Interviewer panel */}
+        <div className={clsx(
+          'relative min-h-0 overflow-hidden rounded-2xl border',
+          'border-white/10 bg-slate-900/80'
+        )}>
+          <AIInterviewer
+            speaking={aiSpeaking}
+            listening={phase === 'recording'}
+            idle={phase === 'idle' || phase === 'prep'}
+            firm={question?.firm}
+            agentName={agent?.name}
+          />
+
+          {/* Question subtitle — shown during prep */}
+          {(phase === 'prep' || phase === 'recording') && question && (
+            <div className="absolute bottom-0 left-0 right-0 max-h-[45%] overflow-y-auto bg-gradient-to-t from-black/95 via-black/70 to-transparent p-3 sm:p-4">
+              {aiSpeaking && (
+                <div className="mb-1.5 flex items-center gap-1.5">
+                  <Volume2 className="h-3.5 w-3.5 text-primary-light animate-pulse" />
+                  <span className="text-xs font-medium text-primary-light">Speaking…</span>
+                </div>
+              )}
+              <p className="text-sm font-medium leading-snug text-white line-clamp-4 sm:line-clamp-3">
+                {question.text}
+              </p>
+              {question.tips && phase === 'prep' && ttsComplete && (
+                <ul className="mt-2 space-y-0.5">
+                  {question.tips.map((t) => (
+                    <li key={t} className="flex gap-1.5 text-xs text-slate-300">
+                      <span className="flex-shrink-0 text-primary-light">—</span>
+                      {t}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {/* Label */}
+          <div className="absolute top-3 left-3 rounded-lg bg-black/50 px-2.5 py-1 text-xs font-medium text-slate-300 backdrop-blur-sm">
+            Interviewer
+          </div>
+        </div>
+
+        {/* User camera panel */}
+        <div className={clsx(
+          'relative min-h-0 overflow-hidden rounded-2xl transition-all duration-200',
+          showEyePrompt
+            ? 'border-2 border-warning shadow-[0_0_30px_rgba(245,158,11,0.35)]'
+            : 'border border-white/10'
+        )}>
+          <video
+            ref={videoRef}
+            className="mirrored h-full w-full object-cover bg-slate-900"
+            muted
+            playsInline
+            autoPlay
+          />
+
+          {/* Camera not ready */}
+          {!cameraReady && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900">
+              <Loader2 className="mb-3 h-8 w-8 animate-spin text-primary" />
+              <p className="text-sm text-slate-400">Requesting camera…</p>
+            </div>
+          )}
+
+          {/* Eye contact prompt overlay */}
+          {showEyePrompt && (
+            <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-end pb-10">
+              <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
+              <div className="relative flex items-center gap-3 rounded-2xl border border-warning/60 bg-black/85 px-5 py-3 backdrop-blur-sm animate-fade-in">
+                <Eye className="h-5 w-5 flex-shrink-0 text-warning animate-pulse" />
+                <div>
+                  <p className="text-sm font-black text-white leading-tight">Look at the camera lens</p>
+                  <p className="text-xs text-warning/80">Not the screen — aim for the dot above your display</p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Recording badge */}
+          {phase === 'recording' && (
+            <div className="absolute top-3 left-3 flex items-center gap-1.5 rounded-full bg-danger/90 px-2.5 py-1 text-xs font-bold text-white backdrop-blur-sm">
+              <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
+              REC
+            </div>
+          )}
+
+          {/* Eye contact badge — live during prep + recording (score uses recording only after reset) */}
+          {(phase === 'prep' || phase === 'recording') && modelsLoaded && (
+            <div className={clsx(
+              'absolute top-3 right-3 flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold backdrop-blur-sm',
+              isLooking ? 'bg-success/80 text-white' : 'bg-warning/90 text-black'
+            )}>
+              <Eye className="h-3 w-3" />
+              {eyeContactPercent}%
+            </div>
+          )}
+
+          {/* Label */}
+          <div className="absolute bottom-3 left-3 rounded-lg bg-black/50 px-2.5 py-1 text-xs font-medium text-slate-300 backdrop-blur-sm">
+            You
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom controls */}
+      <div className="flex shrink-0 flex-col items-center gap-2 border-t border-white/5 px-3 py-2 sm:gap-3 sm:px-6 sm:py-3">
+        {/* Timer row */}
+        <div className="flex w-full max-w-2xl items-center justify-center">
+          {phase === 'idle' && question && (
+            <div className="text-center">
+              <button
+                disabled={!cameraReady}
+                onClick={startPrep}
+                className={clsx(
+                  'rounded-2xl px-10 py-3 text-base font-bold transition sm:px-14 sm:py-4 sm:text-lg',
+                  cameraReady
+                    ? 'bg-gradient-to-r from-primary to-primary-light text-white hover:opacity-90 shadow-lg shadow-primary/30'
+                    : 'cursor-wait bg-surface text-slate-500'
+                )}
+              >
+                {cameraReady ? "I'm Ready" : 'Starting camera…'}
+              </button>
+              <p className="mt-2 text-xs text-slate-400">
+                {question.prepTime}s prep · {question.answerTime}s to answer
+              </p>
+            </div>
+          )}
+
+          {phase === 'prep' && question && (
+            <div className="flex flex-col items-center gap-1.5 sm:gap-2">
+              <CountdownTimer
+                key="prep"
+                duration={question.prepTime}
+                onComplete={handlePrepComplete}
+                phase="prep"
+                label="PREPARE"
+                paused={prepDone}
+                size={96}
+              />
+              <button
+                onClick={() => { setPrepDone(true); startRecording() }}
+                className="rounded-lg border border-white/10 px-4 py-1.5 text-xs font-semibold text-slate-300 transition hover:border-white/30 hover:text-white sm:px-5 sm:py-2"
+              >
+                Start answering now
+              </button>
+            </div>
+          )}
+
+          {phase === 'recording' && question && (
+            <div className="flex flex-col items-center gap-3 sm:flex-row sm:gap-6">
+              <CountdownTimer
+                key="answer"
+                duration={question.answerTime}
+                onComplete={handleAnswerTimerComplete}
+                phase="recording"
+                label="ANSWER"
+                size={96}
+              />
+              <button
+                onClick={stopAndProcess}
+                className="flex items-center gap-2 rounded-xl bg-danger px-5 py-2 text-sm font-bold text-white hover:bg-red-400 sm:px-6 sm:py-2.5"
+              >
+                <Square className="h-3.5 w-3.5 fill-white" />
+                Finish Answer
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Mic control + eye contact */}
+        {(phase === 'prep' || phase === 'recording') && (
+          <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
+            <button
+              onClick={toggleMic}
+              className={clsx(
+                'flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition',
+                micMuted
+                  ? 'border-danger/50 bg-danger/10 text-danger'
+                  : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/20'
+              )}
+            >
+              {micMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+              {micMuted ? 'Unmute' : 'Mute'}
+            </button>
+
+            {/* Eye contact status */}
+            <div className={clsx(
+              'flex items-center gap-2 rounded-xl border px-4 py-2 text-sm transition',
+              !modelsLoaded
+                ? 'border-white/5 text-slate-500'
+                : isLooking
+                ? 'border-white/10 bg-transparent text-slate-500'
+                : 'border-warning/30 bg-warning/10 text-warning'
+            )}>
+              {!modelsLoaded ? (
+                <>
+                  <EyeOff className="h-4 w-4" />
+                  <span className="text-xs">
+                    {eyeLoadError ? 'Eye tracking unavailable' : 'Loading eye tracking…'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  {isLooking
+                    ? <span className="h-2 w-2 rounded-full bg-success" />
+                    : <Eye className="h-4 w-4" />}
+                  <span className="text-xs">
+                    {isLooking ? `${eyeContactPercent}%` : 'Eyes on camera lens'}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+      </div>
+    </div>
+  )
+}
+
+export default function SessionPageWrapper() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex h-[calc(100dvh-4rem)] items-center justify-center bg-[#07090f]">
+          <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        </div>
+      }
+    >
+      <SessionPage />
+    </Suspense>
+  )
+}
+
+// ─── Processing UI helpers ─────────────────────────────────────────────────
+
+const PROCESSING_STEPS: { key: ProcessingStep; label: string }[] = [
+  { key: 'uploading', label: 'Saving your take…' },
+  { key: 'transcribing', label: 'Turning your answer into text…' },
+  { key: 'analysing', label: 'Reviewing what you said…' },
+  { key: 'done', label: 'Here is your feedback.' },
+]
+
+const PROCESSING_ORDER: ProcessingStep[] = ['uploading', 'transcribing', 'analysing', 'done']
+
+function ProcessingRow({ label, state }: { label: string; state: 'pending' | 'active' | 'done' }) {
+  return (
+    <div
+      className={clsx(
+        'flex items-center gap-3 rounded-xl px-4 py-3 text-sm transition',
+        state === 'active' && 'bg-primary/15 text-primary-light',
+        state === 'done' && 'text-success',
+        state === 'pending' && 'text-slate-500'
+      )}
+    >
+      {state === 'active' && <Loader2 className="h-4 w-4 animate-spin flex-shrink-0" />}
+      {state === 'done' && <CheckCircle2 className="h-4 w-4 flex-shrink-0" />}
+      {state === 'pending' && (
+        <div className="h-4 w-4 flex-shrink-0 rounded-full border border-slate-700" />
+      )}
+      {label}
+    </div>
+  )
+}

@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node:*)",
+      "Bash(cd:*)",
+      "Bash(sleep:*)",
+      "Bash(open:*)",
+      "Bash(pkill:*)",
+      "Bash(lsof:*)",
+      "Bash(for f:*)",
+      "Bash(do echo:*)",
+      "Read(//Users/raahilkhan/AI Interview/**)",
+      "Bash(done)",
+      "Bash(npm run:*)",
+      "Bash(xargs kill:*)"
+    ]
+  }
+}
