@@ -1,8 +1,12 @@
 import OpenAI from 'openai'
 import { NextRequest } from 'next/server'
+import { requireOpenAIKey } from '@/lib/server-env'
 
 export async function POST(req: NextRequest) {
   try {
+    const missing = requireOpenAIKey()
+    if (missing) return missing
+
     const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
     const formData = await req.formData()
     const file = formData.get('video') as File | null

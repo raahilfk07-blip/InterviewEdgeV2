@@ -1,0 +1,24 @@
+---
+description: Cloudflare R2 video uploads — auth, CORS, SDK, env
+globs: lib/r2.ts,app/api/upload-video/**,app/api/video-url/**,app/interview/session/**
+alwaysApply: false
+---
+
+# Interview Standard + Cloudflare R2 (not Stream)
+
+Videos go to **R2** via **presigned PUT** (`POST /api/upload-video` → browser `PUT` to signed URL).
+
+## Requirements
+
+1. **Signed in** — `/api/upload-video` uses Supabase session. **401** = no presign; nothing is written to the bucket.
+2. **Host env** — `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME` must exist on **production** (e.g. Netlify), not only `.env.local`.
+3. **R2 bucket CORS** — Allow **PUT, GET, HEAD**; **Origin** = production URL + `http://localhost:3000`; **Allowed headers** include **Content-Type**. Without CORS, browser PUT fails.
+4. **S3 client** — Keep **`forcePathStyle: true`** in `lib/r2.ts` for R2 compatibility.
+
+## Client behaviour
+
+- Set **`videoKey` only after PUT succeeds**; log **`[Interview Standard]`** warnings on presign or PUT failure — do not silently swallow.
+
+## Scope
+
+- **Live interview session** uploads to R2. **Mock session** does not use this path unless you add it.

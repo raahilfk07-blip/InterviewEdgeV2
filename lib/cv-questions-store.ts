@@ -1,70 +1,77 @@
 /**
- * Temporary store for AI-generated CV questions.
- * Uses sessionStorage — survives navigation within the tab but not a full refresh.
+ * Temporary store for AI-generated CV questions — sessionStorage, scoped per user/guest
+ * so switching accounts does not leak another user's in-tab queue.
  */
 import type { Question } from './types'
+import { scopedStorageKey } from './storage-scope'
 
-const KEY = 'ie_cv_questions_v1'
+const CV_Q_BASE = 'ie_cv_questions_v1'
+const QUEUE_BASE = 'ie_cv_mock_queue_v1'
 
-export function saveCVQuestions(questions: Question[]): void {
+function questionsKey(userId?: string | null) {
+  return scopedStorageKey(CV_Q_BASE, userId ?? null)
+}
+
+function queueKey(userId?: string | null) {
+  return scopedStorageKey(QUEUE_BASE, userId ?? null)
+}
+
+export function saveCVQuestions(questions: Question[], userId?: string | null): void {
   try {
-    sessionStorage.setItem(KEY, JSON.stringify(questions))
+    sessionStorage.setItem(questionsKey(userId), JSON.stringify(questions))
   } catch {}
 }
 
-export function getCVQuestions(): Question[] {
+export function getCVQuestions(userId?: string | null): Question[] {
   try {
-    const raw = sessionStorage.getItem(KEY)
+    const raw = sessionStorage.getItem(questionsKey(userId))
     return raw ? (JSON.parse(raw) as Question[]) : []
   } catch {
     return []
   }
 }
 
-export function getCVQuestion(id: string): Question | undefined {
-  return getCVQuestions().find((q) => q.id === id)
+export function getCVQuestion(id: string, userId?: string | null): Question | undefined {
+  return getCVQuestions(userId).find((q) => q.id === id)
 }
 
-export function clearCVQuestions(): void {
+export function clearCVQuestions(userId?: string | null): void {
   try {
-    sessionStorage.removeItem(KEY)
+    sessionStorage.removeItem(questionsKey(userId))
   } catch {}
 }
 
-// ── CV Mock Queue ────────────────────────────────────────────────────────────
-const QUEUE_KEY = 'cv_mock_queue'
-
-export function saveCVMockQueue(ids: string[]): void {
+export function saveCVMockQueue(ids: string[], userId?: string | null): void {
   try {
-    sessionStorage.setItem(QUEUE_KEY, JSON.stringify(ids))
+    sessionStorage.setItem(queueKey(userId), JSON.stringify(ids))
   } catch {}
 }
 
-export function getCVMockQueue(): string[] {
+export function getCVMockQueue(userId?: string | null): string[] {
   try {
-    const raw = sessionStorage.getItem(QUEUE_KEY)
+    const raw = sessionStorage.getItem(queueKey(userId))
     return raw ? (JSON.parse(raw) as string[]) : []
   } catch {
     return []
   }
 }
 
-export function shiftCVMockQueue(): string | undefined {
-  const queue = getCVMockQueue()
+export function shiftCVMockQueue(userId?: string | null): string | undefined {
+  const queue = getCVMockQueue(userId)
   if (!queue.length) return undefined
   const [next, ...rest] = queue
   try {
     if (rest.length) {
-      sessionStorage.setItem(QUEUE_KEY, JSON.stringify(rest))
+      sessionStorage.setItem(queueKey(userId), JSON.stringify(rest))
     } else {
-      sessionStorage.removeItem(QUEUE_KEY)
+      sessionStorage.removeItem(queueKey(userId))
     }
   } catch {}
   return next
 }
 
-export function clearCVMockQueue(): void {
+export function clearCVMockQueue(userId?: string | null): void {
   try {
-    sessionStorage.removeItem(QUEUE_KEY)
+    sessionStorage.removeItem(queueKey(userId))
   } catch {}
 }

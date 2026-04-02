@@ -1,4 +1,9 @@
-import type { CVData, CVExperience, CVProject, CVScreening, CVEducation } from '@/lib/cv-store'
+import type { CVData, CVExperience, CVProject, CVEducation } from '@/lib/cv-store'
+import {
+  normalizeScreeningFromPayload,
+  normalizeProjectInterviewSignal,
+  normalizeBulletInsights,
+} from '@/lib/cv-store'
 
 /**
  * Harden server + client CV payloads so downstream code never crashes on partial LLM JSON.
@@ -7,48 +12,52 @@ export function normalizeParsedCvPayload(raw: unknown): CVData {
   const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
 
   const experiences: CVExperience[] = Array.isArray(o.experiences)
-    ? (o.experiences as CVExperience[]).map((e, i) => ({
-        id: typeof e.id === 'string' ? e.id : `exp_${i + 1}`,
-        company: String(e.company ?? ''),
-        role: String(e.role ?? ''),
-        type: String(e.type ?? 'Other'),
-        startDate: String(e.startDate ?? ''),
-        endDate: String(e.endDate ?? ''),
-        bullets: Array.isArray(e.bullets) ? (e.bullets as string[]) : [],
-        skills: Array.isArray(e.skills) ? (e.skills as string[]) : [],
-        interviewable: e.interviewable !== false,
-      }))
+    ? (o.experiences as unknown[]).map((rawEntry, i) => {
+        const raw =
+          rawEntry && typeof rawEntry === 'object'
+            ? (rawEntry as Record<string, unknown>)
+            : {}
+        const es = raw.experienceSignal
+        return {
+          id: typeof raw.id === 'string' ? raw.id : `exp_${i + 1}`,
+          company: String(raw.company ?? ''),
+          role: String(raw.role ?? ''),
+          type: String(raw.type ?? 'Other'),
+          startDate: String(raw.startDate ?? ''),
+          endDate: String(raw.endDate ?? ''),
+          bullets: Array.isArray(raw.bullets) ? (raw.bullets as string[]) : [],
+          skills: Array.isArray(raw.skills) ? (raw.skills as string[]) : [],
+          interviewable: raw.interviewable !== false,
+          dateOverlapNote:
+            raw.dateOverlapNote != null ? String(raw.dateOverlapNote) : null,
+          experienceSignal:
+            es === 'anchor' || es === 'solid' || es === 'thin' ? es : null,
+          bulletInsights: normalizeBulletInsights(raw.bulletInsights),
+        }
+      })
     : []
 
   const projects: CVProject[] = Array.isArray(o.projects)
-    ? (o.projects as CVProject[]).map((p, i) => ({
-        id: typeof p.id === 'string' ? p.id : `proj_${i + 1}`,
-        name: String(p.name ?? 'Project'),
-        kind: String(p.kind ?? 'Other'),
-        orgOrCourse: p.orgOrCourse != null ? String(p.orgOrCourse) : null,
-        dateRange: p.dateRange != null ? String(p.dateRange) : null,
-        context: String(p.context ?? ''),
-        bullets: Array.isArray(p.bullets) ? (p.bullets as string[]) : [],
-        technologies: Array.isArray(p.technologies) ? (p.technologies as string[]) : [],
-        outcomes: Array.isArray(p.outcomes) ? (p.outcomes as string[]) : [],
-        questionAngles: Array.isArray(p.questionAngles) ? (p.questionAngles as string[]) : [],
-        interviewable: p.interviewable !== false,
-      }))
+    ? (o.projects as unknown[]).map((raw, i) => {
+        const p = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+        return {
+          id: typeof p.id === 'string' ? p.id : `proj_${i + 1}`,
+          name: String(p.name ?? 'Project'),
+          kind: String(p.kind ?? 'Other'),
+          orgOrCourse: p.orgOrCourse != null ? String(p.orgOrCourse) : null,
+          dateRange: p.dateRange != null ? String(p.dateRange) : null,
+          context: String(p.context ?? ''),
+          bullets: Array.isArray(p.bullets) ? (p.bullets as string[]) : [],
+          technologies: Array.isArray(p.technologies) ? (p.technologies as string[]) : [],
+          outcomes: Array.isArray(p.outcomes) ? (p.outcomes as string[]) : [],
+          questionAngles: Array.isArray(p.questionAngles) ? (p.questionAngles as string[]) : [],
+          interviewable: p.interviewable !== false,
+          interviewSignal: normalizeProjectInterviewSignal(p.interviewSignal),
+        }
+      })
     : []
 
-  let screening: CVScreening | null = null
-  if (o.screening && typeof o.screening === 'object') {
-    const s = o.screening as Record<string, unknown>
-    screening = {
-      oneLineSummary: String(s.oneLineSummary ?? ''),
-      candidateArchetype: s.candidateArchetype != null ? String(s.candidateArchetype) : null,
-      strengths: Array.isArray(s.strengths) ? (s.strengths as string[]) : [],
-      gapsOrConcerns: Array.isArray(s.gapsOrConcerns) ? (s.gapsOrConcerns as string[]) : [],
-      credibilityChecks: Array.isArray(s.credibilityChecks) ? (s.credibilityChecks as string[]) : [],
-      topicsToStressTest: Array.isArray(s.topicsToStressTest) ? (s.topicsToStressTest as string[]) : [],
-      likelyQuestionThemes: Array.isArray(s.likelyQuestionThemes) ? (s.likelyQuestionThemes as string[]) : [],
-    }
-  }
+  const screening = normalizeScreeningFromPayload(o.screening)
 
   const education: CVEducation[] = Array.isArray(o.education)
     ? (o.education as CVEducation[]).map((e, i) => ({
@@ -59,6 +68,16 @@ export function normalizeParsedCvPayload(raw: unknown): CVData {
         highlights: Array.isArray(e.highlights) ? (e.highlights as string[]) : [],
       }))
     : []
+
+  let parseQuality: CVData['parseQuality'] = null
+  if (o.parseQuality && typeof o.parseQuality === 'object') {
+    const pq = o.parseQuality as Record<string, unknown>
+    const c = pq.confidence
+    parseQuality = {
+      confidence: c === 'high' || c === 'medium' || c === 'low' ? c : 'medium',
+      note: pq.note != null ? String(pq.note) : null,
+    }
+  }
 
   return {
     name: String(o.name ?? ''),
@@ -73,5 +92,6 @@ export function normalizeParsedCvPayload(raw: unknown): CVData {
     interests: Array.isArray(o.interests) ? (o.interests as string[]) : [],
     languages: Array.isArray(o.languages) ? (o.languages as string[]) : [],
     uploadedAt: new Date().toISOString(),
+    parseQuality,
   }
 }

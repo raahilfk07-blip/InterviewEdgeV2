@@ -27,6 +27,8 @@ CREATE TABLE public.cv_data (
   interests TEXT[] DEFAULT '{}',
   languages TEXT[] DEFAULT '{}',
   uploaded_at TIMESTAMPTZ DEFAULT NOW(),
+  /** Projects, screening, education — full structure beyond flat columns */
+  profile_json JSONB DEFAULT '{}'::jsonb,
   UNIQUE(user_id)
 );
 
@@ -129,9 +131,12 @@ CREATE OR REPLACE TRIGGER on_user_created
 CREATE OR REPLACE FUNCTION increment_usage(user_uuid UUID)
 RETURNS VOID AS $$
 BEGIN
+  IF auth.uid() IS NULL OR user_uuid IS DISTINCT FROM auth.uid() THEN
+    RAISE EXCEPTION 'not authorized';
+  END IF;
   UPDATE public.profiles
   SET monthly_usage = monthly_usage + 1,
       updated_at = NOW()
   WHERE id = user_uuid;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;

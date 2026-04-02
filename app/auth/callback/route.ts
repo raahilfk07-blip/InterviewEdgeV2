@@ -20,6 +20,10 @@ export async function GET(request: NextRequest) {
   const errorRedirect = (msg: string) =>
     NextResponse.redirect(`${origin}/auth/login?error=${encodeURIComponent(msg)}`)
 
+  if (!process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim()) {
+    return errorRedirect('Server is missing Supabase configuration (NEXT_PUBLIC_SUPABASE_URL / ANON_KEY).')
+  }
+
   if (!code) {
     const desc = url.searchParams.get('error_description') || url.searchParams.get('error') || 'missing_code'
     return errorRedirect(desc)

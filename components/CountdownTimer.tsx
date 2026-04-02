@@ -75,7 +75,7 @@ export function CountdownTimer({
   const color = phase === 'recording' ? (isLow ? '#EF4444' : '#FBBF24') : '#8B5CF6'
 
   return (
-    <div className="relative inline-flex flex-col items-center gap-1 rounded-xl bg-card p-2 shadow-pop">
+    <div className="relative inline-flex flex-col items-center gap-1 rounded-xl border border-border bg-surface p-2 shadow-sm">
       <svg
         width={size}
         height={size}

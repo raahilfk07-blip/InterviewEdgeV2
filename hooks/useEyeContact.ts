@@ -1,39 +1,49 @@
 'use client'
 
 import { useEffect, useRef, useState, useCallback } from 'react'
-import * as tf from '@tensorflow/tfjs'
-import '@tensorflow/tfjs-backend-webgl'
-import {
-  createDetector,
-  SupportedModels,
-} from '@tensorflow-models/face-landmarks-detection'
 import type { FaceLandmarksDetector } from '@tensorflow-models/face-landmarks-detection'
+import { computeIrisGazeMetrics } from '@/lib/eye-tracking/iris-gaze'
+import { createEmptyCalibration, updatePrepCalibration, type GazeCalibration } from '@/lib/eye-tracking/gaze-calibration'
+import { computeTrackingConfidence } from '@/lib/eye-tracking/gaze-confidence'
+import { computeSoftAttentionScore } from '@/lib/eye-tracking/gaze-soft-score'
 import {
-  computeIrisGazeMetrics,
-  isCameraAlignedGaze,
-} from '@/lib/eye-tracking/iris-gaze'
+  createLiveStateMachine,
+  stepLiveAttention,
+  trackingQualityFromConfidence,
+  type LiveAttentionLabel,
+  type TrackingQualityLabel,
+} from '@/lib/eye-tracking/gaze-live-state'
+import {
+  computeWeightedEyeContactPercent,
+  computeGazeSessionDerived,
+  type GazeSessionDerived,
+} from '@/lib/eye-tracking/gaze-interpretation'
 import type { GazeSample } from '@/lib/types'
+
+export type { GazeSessionDerived }
 
 export interface EyeContactState {
   modelsLoaded: boolean
   modelsLoading: boolean
   loadError: string | null
+  /** Latched “on lens” after hysteresis (back-compat) */
   isLooking: boolean
+  liveAttentionLabel: LiveAttentionLabel
+  trackingQuality: TrackingQualityLabel
   eyeContactPercent: number
   frameCount: number
   reset: () => void
+  /** Final weighted percent for APIs (0 if insufficient data) */
   getPercent: () => number
-  /** Snapshot of iris samples for this recording (call when stopping) */
+  getGazeDerived: (durationSec: number) => GazeSessionDerived
   getGazeTimeline: () => GazeSample[]
 }
 
-/** Slightly faster sampling than legacy 500ms — iris mesh is stable enough */
 const DETECTION_INTERVAL_MS = 220
 
-/** EMA smoothing — higher = snappier alignment signal (less lag when you find the lens) */
-const EMA_ALPHA = 0.38
+/** EMA on raw iris metrics */
+const EMA_ALPHA = 0.45
 
-/** Cap stored samples (~45s at 220ms) to keep localStorage small */
 const MAX_GAZE_SAMPLES = 220
 
 type SmoothState = {
@@ -47,17 +57,21 @@ type SmoothState = {
 
 export function useEyeContact(
   videoRef: React.RefObject<HTMLVideoElement | null>,
-  isActive: boolean
+  isActive: boolean,
+  options?: { calibrationActive?: boolean }
 ): EyeContactState {
+  const calibrationActive = options?.calibrationActive ?? false
+
   const [modelsLoaded, setModelsLoaded] = useState(false)
   const [modelsLoading, setModelsLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [isLooking, setIsLooking] = useState(false)
+  const [liveAttentionLabel, setLiveAttentionLabel] = useState<LiveAttentionLabel>('uncertain')
+  const [trackingQuality, setTrackingQuality] = useState<TrackingQualityLabel>('unavailable')
   const [eyeContactPercent, setEyeContactPercent] = useState(0)
   const [frameCount, setFrameCount] = useState(0)
 
   const frameCountRef = useRef(0)
-  const lookingCountRef = useRef(0)
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const detectingRef = useRef(false)
   const detectorRef = useRef<FaceLandmarksDetector | null>(null)
@@ -69,8 +83,21 @@ export function useEyeContact(
     yaw: 0,
     ready: false,
   })
+  const calibrationRef = useRef<GazeCalibration>(createEmptyCalibration())
+  const liveRef = useRef(createLiveStateMachine())
+  const prevFaceCenterRef = useRef<{ x: number; y: number } | null>(null)
+  const lastGoodRef = useRef({ avgV: 0.5, avgH: 0.5, yaw: 0 })
   const gazeSamplesRef = useRef<GazeSample[]>([])
   const recordStartMsRef = useRef<number>(0)
+  const confRollingRef = useRef({ sum: 0, n: 0 })
+  const prevCalActiveRef = useRef(false)
+
+  useEffect(() => {
+    if (calibrationActive && !prevCalActiveRef.current) {
+      calibrationRef.current = createEmptyCalibration()
+    }
+    prevCalActiveRef.current = calibrationActive
+  }, [calibrationActive])
 
   useEffect(() => {
     let cancelled = false
@@ -79,21 +106,35 @@ export function useEyeContact(
       setModelsLoading(true)
       setLoadError(null)
       try {
-        try {
-          await tf.setBackend('webgl')
-        } catch {
-          await tf.setBackend('cpu')
-        }
-        await tf.ready()
+        const tf = await import('@tensorflow/tfjs')
+        await import('@tensorflow/tfjs-backend-webgl')
+        const { createDetector, SupportedModels } = await import('@tensorflow-models/face-landmarks-detection')
 
-        const detector = await createDetector(SupportedModels.MediaPipeFaceMesh, {
-          runtime: 'tfjs',
-          refineLandmarks: true,
-          maxFaces: 1,
-        })
+        let detector: FaceLandmarksDetector | null = null
+
+        try {
+          try {
+            await tf.setBackend('webgl')
+          } catch {
+            await tf.setBackend('cpu')
+          }
+          await tf.ready()
+          detector = await createDetector(SupportedModels.MediaPipeFaceMesh, {
+            runtime: 'tfjs',
+            refineLandmarks: true,
+            maxFaces: 1,
+          })
+        } catch {
+          detector = await createDetector(SupportedModels.MediaPipeFaceMesh, {
+            runtime: 'mediapipe',
+            solutionPath: 'https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh',
+            refineLandmarks: true,
+            maxFaces: 1,
+          })
+        }
 
         if (cancelled) {
-          detector.dispose()
+          detector?.dispose()
           return
         }
 
@@ -121,12 +162,15 @@ export function useEyeContact(
 
   const reset = useCallback(() => {
     frameCountRef.current = 0
-    lookingCountRef.current = 0
     gazeSamplesRef.current = []
     recordStartMsRef.current = performance.now()
+    confRollingRef.current = { sum: 0, n: 0 }
+    prevFaceCenterRef.current = null
+    liveRef.current = createLiveStateMachine()
     setEyeContactPercent(0)
     setFrameCount(0)
     setIsLooking(false)
+    setLiveAttentionLabel('uncertain')
     smoothRef.current = { vl: 0.5, vr: 0.5, hl: 0.5, hr: 0.5, yaw: 0, ready: false }
     try {
       detectorRef.current?.reset()
@@ -136,9 +180,12 @@ export function useEyeContact(
   }, [])
 
   const getPercent = useCallback(() => {
-    return frameCountRef.current > 0
-      ? Math.round((lookingCountRef.current / frameCountRef.current) * 100)
-      : 0
+    const w = computeWeightedEyeContactPercent(gazeSamplesRef.current)
+    return w.percent ?? 0
+  }, [])
+
+  const getGazeDerived = useCallback((durationSec: number) => {
+    return computeGazeSessionDerived(gazeSamplesRef.current, durationSec)
   }, [])
 
   const getGazeTimeline = useCallback(() => [...gazeSamplesRef.current], [])
@@ -168,8 +215,6 @@ export function useEyeContact(
       detectingRef.current = true
 
       try {
-        // Raw getUserMedia frames are not mirrored; CSS may mirror the preview only.
-        // flipHorizontal:true can misalign iris vs eye box on some setups — use false for webcam.
         const faces = await detector.estimateFaces(video, {
           flipHorizontal: false,
           staticImageMode: false,
@@ -178,11 +223,17 @@ export function useEyeContact(
         frameCountRef.current++
         setFrameCount(frameCountRef.current)
 
-        let looking = false
+        const vw = video.videoWidth
+        const vh = video.videoHeight
+        let confidence = 0
+        let rawAttention = 0.2
+        let metrics = null as ReturnType<typeof computeIrisGazeMetrics>
+        let faceBox = { xMin: 0, yMin: 0, xMax: vw, yMax: vh, width: vw, height: vh }
 
         if (faces.length > 0) {
           const face = faces[0]
-          const metrics = computeIrisGazeMetrics(face.keypoints, face.box)
+          faceBox = face.box
+          metrics = computeIrisGazeMetrics(face.keypoints, face.box)
 
           if (metrics) {
             const s = smoothRef.current
@@ -202,37 +253,76 @@ export function useEyeContact(
               s.yaw = a * s.yaw + (1 - a) * metrics.headYawNorm
             }
 
-            looking = isCameraAlignedGaze({
+            const smoothed = {
               verticalLeft: s.vl,
               verticalRight: s.vr,
               horizontalLeft: s.hl,
               horizontalRight: s.hr,
               headYawNorm: s.yaw,
-            })
-
-            if (gazeSamplesRef.current.length < MAX_GAZE_SAMPLES) {
-              const t = (performance.now() - recordStartMsRef.current) / 1000
-              gazeSamplesRef.current.push({
-                t,
-                avgV: (s.vl + s.vr) / 2,
-                avgH: (s.hl + s.hr) / 2,
-                yaw: s.yaw,
-                aligned: looking,
-              })
             }
+
+            confidence = computeTrackingConfidence({
+              metrics: smoothed,
+              faceBox,
+              videoWidth: vw,
+              videoHeight: vh,
+              prevFaceCenter: prevFaceCenterRef.current,
+            })
+            const cx = faceBox.xMin + faceBox.width / 2
+            const cy = faceBox.yMin + faceBox.height / 2
+            prevFaceCenterRef.current = { x: cx, y: cy }
+
+            if (calibrationActive) {
+              updatePrepCalibration(calibrationRef.current, smoothed, confidence)
+            }
+
+            rawAttention = computeSoftAttentionScore(smoothed, undefined, calibrationRef.current)
+
+            lastGoodRef.current = {
+              avgV: (s.vl + s.vr) / 2,
+              avgH: (s.hl + s.hr) / 2,
+              yaw: s.yaw,
+            }
+          } else {
+            rawAttention = 0.18
           }
+        } else {
+          prevFaceCenterRef.current = null
+          rawAttention = 0.12
         }
 
-        if (looking) lookingCountRef.current++
-        setIsLooking(looking)
+        const label = stepLiveAttention(liveRef.current, rawAttention, confidence)
+        setLiveAttentionLabel(label)
+        const onLens = label === 'on_camera'
+        setIsLooking(onLens)
 
-        const pct =
-          frameCountRef.current > 0
-            ? Math.round((lookingCountRef.current / frameCountRef.current) * 100)
-            : 0
-        setEyeContactPercent(pct)
+        confRollingRef.current.sum += confidence
+        confRollingRef.current.n += 1
+        const meanConf =
+          confRollingRef.current.n > 0 ? confRollingRef.current.sum / confRollingRef.current.n : 0
+        setTrackingQuality(trackingQualityFromConfidence(meanConf, modelsLoaded, !!loadError))
+
+        const attScore = confidence < 0.08 ? 0.35 : rawAttention
+        const aligned =
+          confidence >= 0.12 ? attScore >= 0.5 : false
+
+        if (gazeSamplesRef.current.length < MAX_GAZE_SAMPLES) {
+          const lg = lastGoodRef.current
+          gazeSamplesRef.current.push({
+            t: (performance.now() - recordStartMsRef.current) / 1000,
+            avgV: lg.avgV,
+            avgH: lg.avgH,
+            yaw: lg.yaw,
+            aligned,
+            confidence,
+            attentionScore: attScore,
+          })
+        }
+
+        const w = computeWeightedEyeContactPercent(gazeSamplesRef.current)
+        setEyeContactPercent(w.percent ?? (meanConf < 0.2 ? 0 : Math.round(liveRef.current.smooth * 100)))
       } catch {
-        // WebGL hiccup / frame dropped
+        /* WebGL hiccup */
       } finally {
         detectingRef.current = false
       }
@@ -244,17 +334,22 @@ export function useEyeContact(
         intervalRef.current = null
       }
     }
-  }, [isActive, modelsLoaded, videoRef])
+  }, [isActive, modelsLoaded, videoRef, calibrationActive, loadError])
+
+  const hasErr = !!loadError
 
   return {
     modelsLoaded,
     modelsLoading,
     loadError,
     isLooking,
+    liveAttentionLabel,
+    trackingQuality: modelsLoaded && !hasErr ? trackingQuality : 'unavailable',
     eyeContactPercent,
     frameCount,
     reset,
     getPercent,
+    getGazeDerived,
     getGazeTimeline,
   }
 }

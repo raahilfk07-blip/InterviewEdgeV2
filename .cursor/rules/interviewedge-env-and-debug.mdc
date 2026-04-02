@@ -1,0 +1,28 @@
+---
+description: Required env keys and production debugging for Interview Standard
+alwaysApply: true
+---
+
+# Env and debugging
+
+## Server features need keys on the host
+
+| Area | Variables |
+|------|-----------|
+| Whisper | `OPENAI_API_KEY` |
+| Analysis | `ANTHROPIC_API_KEY`; optional `ANTHROPIC_ANALYSIS_MODEL` |
+| Auth + DB | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` |
+| OAuth redirect | `NEXT_PUBLIC_SITE_URL` (production URL, no trailing slash) |
+| R2 video | `R2_*` (see `interviewedge-r2-cloudflare.mdc`) |
+
+Local `.env.local` does **not** apply to Netlify/Vercel until copied into project env settings.
+
+## When something “works locally but not in prod”
+
+1. Compare **env** in the dashboard vs `.env.local.example`.
+2. Open **function logs** for the failing route.
+3. For API JSON errors, follow **`interviewedge-api-json.mdc`**.
+
+## Analyse route
+
+- `app/api/analyze/route.ts` exports **`maxDuration`** where the platform supports it; timeouts can look like opaque 5xx.

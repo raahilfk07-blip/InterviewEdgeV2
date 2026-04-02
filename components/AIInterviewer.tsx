@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { hashToIndex } from '@/lib/hash'
 import { generateRandomInterviewerName } from '@/lib/interviewer-names'
+import { BRAND_NAME } from '@/lib/brand'
 
 type InterviewerTemplate = {
   id: string
@@ -13,12 +14,13 @@ type InterviewerTemplate = {
 }
 
 /** Visual + role templates only — display name is randomised per session. */
+/** Navy-forward gradients + steel-blue accents (no purple / pink / bright green / gold) */
 const INTERVIEWER_TEMPLATES: InterviewerTemplate[] = [
-  { id: 'ib_f', role: 'VP, Investment Banking', gradient: 'from-[#253056] via-[#1b2241] to-[#151a34]', accent: '#8B5CF6', voice: 'female' },
-  { id: 'pe_m', role: 'Principal, Private Equity', gradient: 'from-[#2d2a45] via-[#231f3a] to-[#18142f]', accent: '#F472B6', voice: 'male' },
-  { id: 'am_f', role: 'Portfolio Manager, Asset Management', gradient: 'from-[#1d3b44] via-[#17313a] to-[#11262f]', accent: '#34D399', voice: 'female' },
-  { id: 'co_m', role: 'Partner, Strategy Consulting', gradient: 'from-[#3b2e21] via-[#2f251a] to-[#231c14]', accent: '#FBBF24', voice: 'male' },
-  { id: 'hf_f', role: 'Senior Analyst, Hedge Fund', gradient: 'from-[#2b324f] via-[#222840] to-[#1a1f33]', accent: '#60A5FA', voice: 'female' },
+  { id: 'ib_f', role: 'VP, Investment Banking', gradient: 'from-[#1e2d42] via-[#152238] to-[#0f1828]', accent: '#6B8EAE', voice: 'female' },
+  { id: 'pe_m', role: 'Principal, Private Equity', gradient: 'from-[#252838] via-[#1a1d2e] to-[#121524]', accent: '#7A8BA8', voice: 'male' },
+  { id: 'am_f', role: 'Portfolio Manager, Asset Management', gradient: 'from-[#1a3040] via-[#142a38] to-[#0f222e]', accent: '#5B7A9C', voice: 'female' },
+  { id: 'co_m', role: 'Partner, Strategy Consulting', gradient: 'from-[#242a32] via-[#1a2028] to-[#121820]', accent: '#8A9AAC', voice: 'male' },
+  { id: 'hf_f', role: 'Senior Analyst, Hedge Fund', gradient: 'from-[#1c2838] via-[#162030] to-[#101828]', accent: '#5E8A9E', voice: 'female' },
 ]
 
 type InterviewerProfile = InterviewerTemplate & { name: string }
@@ -143,7 +145,7 @@ export function AIInterviewer({ speaking, listening, idle, firm, interviewerName
   }, [stateSeed, speaking, listening, idle])
 
   if (!mounted) {
-    return <div className="h-full w-full bg-gradient-to-b from-[#1a1a2e] to-[#16162a]" />
+    return <div className="h-full w-full bg-gradient-to-b from-studio-elevated to-studio" />
   }
 
   return (
@@ -216,7 +218,7 @@ export function AIInterviewer({ speaking, listening, idle, firm, interviewerName
                 style={{
                   borderTopColor: `${profile.accent}cc`,
                   borderBottomColor: `${profile.accent}66`,
-                  filter: 'drop-shadow(0 0 8px rgba(99,102,241,0.5))',
+                  filter: 'drop-shadow(0 0 8px rgba(91,122,156,0.35))',
                 }}
               />
               <div
@@ -287,7 +289,7 @@ export function AIInterviewer({ speaking, listening, idle, firm, interviewerName
             ? `${agentName}${firm ? ` · ${firm}` : ''}`
             : firm
               ? 'Senior Interviewer'
-              : 'Interviewer · InterviewEdge'}
+              : `Interviewer · ${BRAND_NAME}`}
         </p>
       </div>
 

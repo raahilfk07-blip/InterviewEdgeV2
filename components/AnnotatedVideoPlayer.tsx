@@ -10,6 +10,8 @@ interface Props {
   timestampedFeedback: TimestampedFeedback[]
   duration: number
   eyeContactPercent: number
+  /** When true, badge avoids implying false precision */
+  eyeContactDegraded?: boolean
   onSeek?: (time: number) => void
   seekTo?: number | null
 }
@@ -21,12 +23,20 @@ interface ActiveBadge {
 }
 
 const TYPE_STYLES: Record<TimestampedFeedback['type'], { icon: React.ElementType; badge: string; dot: string }> = {
-  positive: { icon: CheckCircle2, badge: 'border-2 border-success/40 bg-success/10 text-success', dot: 'bg-success' },
+  positive: { icon: CheckCircle2, badge: 'border-2 border-steel/35 bg-steel/10 text-steel', dot: 'bg-steel' },
   warning: { icon: AlertTriangle, badge: 'border-2 border-warning/40 bg-warning/10 text-warning', dot: 'bg-warning' },
   improvement: { icon: Lightbulb, badge: 'border-2 border-accent/40 bg-accent/10 text-accent', dot: 'bg-accent' },
 }
 
-export function AnnotatedVideoPlayer({ videoUrl, timestampedFeedback, duration, eyeContactPercent, onSeek, seekTo }: Props) {
+export function AnnotatedVideoPlayer({
+  videoUrl,
+  timestampedFeedback,
+  duration,
+  eyeContactPercent,
+  eyeContactDegraded,
+  onSeek,
+  seekTo,
+}: Props) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const [currentTime, setCurrentTime] = useState(0)
   const [isPlaying, setIsPlaying] = useState(false)
@@ -110,11 +120,18 @@ export function AnnotatedVideoPlayer({ videoUrl, timestampedFeedback, duration, 
     return `${m}:${String(sec).padStart(2, '0')}`
   }
 
-  const eyeColor = eyeContactPercent >= 80 ? 'text-success' : eyeContactPercent >= 60 ? 'text-warning' : 'text-danger'
+  const eyeColor =
+    eyeContactDegraded
+      ? 'text-muted-fg'
+      : eyeContactPercent >= 78
+        ? 'text-steel'
+        : eyeContactPercent >= 58
+          ? 'text-warning'
+          : 'text-danger'
 
   return (
-    <div className="overflow-hidden rounded-xl border-2 border-foreground bg-card shadow-pop">
-      <div className="border-b-2 border-border bg-surface px-4 py-3">
+    <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+      <div className="border-b border-border bg-surface px-4 py-3">
         <h2 className="font-heading text-sm font-bold text-foreground">Replay</h2>
       </div>
 
@@ -136,7 +153,7 @@ export function AnnotatedVideoPlayer({ videoUrl, timestampedFeedback, duration, 
           'absolute right-3 top-3 rounded-lg border border-foreground/20 bg-black/60 px-2.5 py-1 text-xs font-bold backdrop-blur-sm',
           eyeColor
         )}>
-          Eye {eyeContactPercent}%
+          {eyeContactDegraded ? 'Camera · limited data' : `Camera ~${eyeContactPercent}%`}
         </div>
 
         {/* Animated feedback badge — bottom left */}

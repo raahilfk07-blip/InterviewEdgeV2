@@ -62,7 +62,10 @@ export function analyseWeakSpots(history: ProgressEntry[]): WeakSpotAnalysis | n
   // Identify specific weaknesses
   const specificWeaknesses: string[] = []
   if (avgFillers > 6) specificWeaknesses.push(`High filler word usage (avg ${Math.round(avgFillers)} per answer)`)
-  if (avgEye < 70) specificWeaknesses.push(`Low eye contact (avg ${Math.round(avgEye)}%, target 80–90%)`)
+  if (avgEye < 70)
+    specificWeaknesses.push(
+      `Lower camera engagement (avg ~${Math.round(avgEye)}% — directional; aim higher on-lens when tracking is reliable)`
+    )
   if (avgStructure < 5) specificWeaknesses.push('Weak STAR method / answer structure')
   if (avgContent < 5) specificWeaknesses.push('Content gaps — key points frequently missed')
   if (avgCommunication < 5) specificWeaknesses.push('Clarity and delivery need improvement')

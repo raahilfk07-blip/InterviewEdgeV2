@@ -9,7 +9,9 @@ import { ScoreRing } from '@/components/ScoreRing'
 import { GazeReviewPanel } from '@/components/GazeReviewPanel'
 import { mockStore } from '@/lib/mock-store'
 import { saveProgress } from '@/lib/progress-store'
+import { useUser } from '@/hooks/useUser'
 import type { SessionResponse } from '@/lib/types'
+import { memo, callout } from '@/lib/content-emphasis'
 
 function avg(nums: number[]) {
   if (!nums.length) return 0
@@ -32,7 +34,7 @@ function QuestionAccordion({ response, index, expanded, onToggle }: {
   const improvements = analysis?.improvements ?? []
   const strengths = analysis?.strengths ?? []
   const summary = analysis?.summary ?? 'Analysis not available.'
-  const scoreColor = overallScore >= 7 ? 'text-success' : overallScore >= 5 ? 'text-warning' : 'text-danger'
+  const scoreColor = overallScore >= 7 ? 'text-steel' : overallScore >= 5 ? 'text-warning' : 'text-danger'
 
   return (
     <div className="rounded-xl border-2 border-border bg-card shadow-soft overflow-hidden">
@@ -47,7 +49,7 @@ function QuestionAccordion({ response, index, expanded, onToggle }: {
         <div className="flex-1 min-w-0">
           <p className="font-semibold text-foreground truncate">Q{index + 1}: {question.text}</p>
           <p className="text-xs text-muted-fg mt-0.5">
-            {question.type} · {question.category} · {duration}s · Eye contact {eyeContactPercent}%
+            {question.type} · {question.category} · {duration}s · Camera ~{eyeContactPercent}%
           </p>
         </div>
         <div className="flex items-center gap-3 flex-shrink-0">
@@ -72,13 +74,14 @@ function QuestionAccordion({ response, index, expanded, onToggle }: {
           </div>
 
           {/* Summary */}
-          <div className="rounded-xl border-2 border-border bg-surface p-4 text-sm text-foreground">
-            {summary}
+          <div className="rounded-xl border border-border border-l-[3px] border-l-accent/35 bg-surface/80 p-4 sm:p-5">
+            <p className={`${memo.kicker} mb-2 text-muted-fg`}>Answer summary</p>
+            <p className={`${memo.body} max-w-prose`}>{summary}</p>
           </div>
 
           {response.gazeTimeline && response.gazeTimeline.length > 0 && (
             <div>
-              <p className="mb-2 text-xs font-bold uppercase tracking-widest text-muted-fg">Where your eyes were looking</p>
+              <p className={`${memo.kicker} mb-2`}>Where your eyes were looking</p>
               <GazeReviewPanel samples={response.gazeTimeline} durationSec={duration} />
             </div>
           )}
@@ -86,24 +89,34 @@ function QuestionAccordion({ response, index, expanded, onToggle }: {
           {/* Transcript */}
           {transcript && (
             <div>
-              <p className="mb-2 text-xs font-bold uppercase tracking-widest text-muted-fg">Transcript</p>
-              <p className="text-sm text-muted-fg leading-relaxed line-clamp-4">{transcript}</p>
+              <p className={`${memo.kicker} mb-2`}>Transcript</p>
+              <div className="content-memo max-h-48 overflow-y-auto rounded-xl border border-border bg-muted/30 px-4 py-3 text-foreground">
+                {transcript}
+              </div>
             </div>
           )}
 
           {/* Key points */}
           <div>
-            <p className="mb-2 text-xs font-bold uppercase tracking-widest text-muted-fg">Key Points</p>
-            <div className="flex flex-col gap-1.5">
+            <p className={`${memo.kicker} mb-3`}>Key points</p>
+            <div className="flex flex-col gap-2">
               {question.keyPoints.map((kp) => {
                 const covered = keyPointsCovered.some((c) =>
                   c.toLowerCase().includes(kp.toLowerCase().slice(0, 20))
                 )
                 return (
-                  <div key={kp} className="flex items-start gap-2 text-sm">
-                    {covered
-                      ? <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 text-success flex-shrink-0" />
-                      : <XCircle className="mt-0.5 h-3.5 w-3.5 text-danger flex-shrink-0" />}
+                  <div
+                    key={kp}
+                    className={clsx(
+                      'key-point-row',
+                      covered ? 'border-steel/20 bg-steel/[0.07]' : 'border-border bg-muted/30 opacity-90'
+                    )}
+                  >
+                    {covered ? (
+                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-steel" aria-hidden />
+                    ) : (
+                      <XCircle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-danger" aria-hidden />
+                    )}
                     <span className={covered ? 'text-foreground' : 'text-muted-fg'}>{kp}</span>
                   </div>
                 )
@@ -111,15 +124,31 @@ function QuestionAccordion({ response, index, expanded, onToggle }: {
             </div>
           </div>
 
+          {strengths.length > 0 && (
+            <div className={callout.positive}>
+              <p className={`${memo.kicker} mb-3 text-steel`}>Strengths</p>
+              <ul className="space-y-2">
+                {strengths.map((s, i) => (
+                  <li key={i} className="flex gap-2.5 text-sm leading-relaxed text-foreground">
+                    <span className="mt-2 h-1 w-1 flex-shrink-0 rounded-full bg-steel" aria-hidden />
+                    <span>{s}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {/* Improvements */}
           {improvements.length > 0 && (
-            <div>
-              <p className="mb-2 text-xs font-bold uppercase tracking-widest text-muted-fg">What to improve</p>
-              <ul className="space-y-1.5">
+            <div className={callout.caution}>
+              <p className={`${memo.kicker} mb-3 text-warning`}>What to improve</p>
+              <ul className="space-y-2.5">
                 {improvements.map((imp, i) => (
-                  <li key={i} className="flex gap-2 text-sm text-muted-fg">
-                    <span className="text-warning mt-0.5 flex-shrink-0">→</span>
-                    {imp}
+                  <li key={i} className="flex gap-2.5 text-sm leading-relaxed text-foreground">
+                    <span className="mt-1.5 font-semibold text-warning" aria-hidden>
+                      →
+                    </span>
+                    <span>{imp}</span>
                   </li>
                 ))}
               </ul>
@@ -127,12 +156,16 @@ function QuestionAccordion({ response, index, expanded, onToggle }: {
           )}
 
           {/* Model answer */}
-          <details className="group">
-            <summary className="cursor-pointer list-none text-xs font-bold uppercase tracking-widest text-muted-fg hover:text-foreground transition flex items-center gap-1.5">
-              Model Answer
-              <ChevronDown className="h-3 w-3 group-open:rotate-180 transition-transform" />
+          <details className="group rounded-xl border border-border bg-card open:border-foreground/30 open:bg-muted/20">
+            <summary className="cursor-pointer list-none px-4 py-3 font-heading text-xs font-bold uppercase tracking-[0.12em] text-muted-fg transition hover:text-foreground">
+              <span className="inline-flex items-center gap-1.5">
+                Model answer
+                <ChevronDown className="h-3 w-3 transition-transform group-open:rotate-180" aria-hidden />
+              </span>
             </summary>
-            <p className="mt-3 text-sm text-muted-fg leading-relaxed">{question.modelAnswer}</p>
+            <div className="border-t border-border px-4 pb-4 pt-1">
+              <p className={`${memo.body} max-w-prose text-foreground`}>{question.modelAnswer}</p>
+            </div>
           </details>
         </div>
       )}
@@ -142,18 +175,20 @@ function QuestionAccordion({ response, index, expanded, onToggle }: {
 
 function MockResults() {
   const router = useRouter()
+  const { user, loading: userLoading } = useUser()
   const [responses, setResponses] = useState<SessionResponse[]>([])
   const [expanded, setExpanded] = useState<number | null>(null)
   const [saved, setSaved] = useState(false)
 
   useEffect(() => {
-    const session = mockStore.recover()
+    if (userLoading) return
+    const session = mockStore.recover(user?.id ?? null)
     if (!session || !session.responses.length) {
       router.push('/mock')
       return
     }
     setResponses(session.responses)
-  }, [router])
+  }, [router, user?.id, userLoading])
 
   // Save to progress history
   useEffect(() => {
@@ -161,26 +196,29 @@ function MockResults() {
     setSaved(true)
     const sessionId = Date.now().toString()
     responses.forEach((r) => {
-      saveProgress({
-        id: `${sessionId}_${r.id}`,
-        questionId: r.question.id,
-        questionText: r.question.text,
-        interviewType: r.question.type,
-        category: r.question.category,
-        overallScore: r.analysis?.overallScore ?? 0,
-        contentScore: r.analysis?.contentScore ?? 0,
-        structureScore: r.analysis?.structureScore ?? 0,
-        communicationScore: r.analysis?.communicationScore ?? 0,
-        eyeContactPercent: r.eyeContactPercent,
-        fillerCount: r.analysis?.fillerCount ?? 0,
-        wpm: r.analysis?.wordsPerMinute ?? 0,
-        duration: r.duration,
-        isMock: true,
-        mockSessionId: sessionId,
-        createdAt: r.createdAt,
-      })
+      saveProgress(
+        {
+          id: `${sessionId}_${r.id}`,
+          questionId: r.question.id,
+          questionText: r.question.text,
+          interviewType: r.question.type,
+          category: r.question.category,
+          overallScore: r.analysis?.overallScore ?? 0,
+          contentScore: r.analysis?.contentScore ?? 0,
+          structureScore: r.analysis?.structureScore ?? 0,
+          communicationScore: r.analysis?.communicationScore ?? 0,
+          eyeContactPercent: r.eyeContactPercent,
+          fillerCount: r.analysis?.fillerCount ?? 0,
+          wpm: r.analysis?.wordsPerMinute ?? 0,
+          duration: r.duration,
+          isMock: true,
+          mockSessionId: sessionId,
+          createdAt: r.createdAt,
+        },
+        user?.id ?? null
+      )
     })
-  }, [responses, saved])
+  }, [responses, saved, user?.id])
 
   if (!responses.length) return (
     <div className="flex min-h-[80vh] items-center justify-center">
@@ -203,7 +241,7 @@ function MockResults() {
   const worstQ = responses.reduce((a, b) => (a.analysis?.overallScore ?? 0) < (b.analysis?.overallScore ?? 0) ? a : b)
 
   const grade = aggregate.overall >= 8 ? 'Excellent' : aggregate.overall >= 6.5 ? 'Good' : aggregate.overall >= 5 ? 'Adequate' : 'Needs Work'
-  const gradeColor = aggregate.overall >= 8 ? 'text-success' : aggregate.overall >= 6.5 ? 'text-primary-light' : aggregate.overall >= 5 ? 'text-warning' : 'text-danger'
+  const gradeColor = aggregate.overall >= 8 ? 'text-steel' : aggregate.overall >= 6.5 ? 'text-primary-light' : aggregate.overall >= 5 ? 'text-warning' : 'text-danger'
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-10">
@@ -238,14 +276,14 @@ function MockResults() {
       <div className="mb-6 grid grid-cols-3 gap-4">
         <div className="rounded-xl border-2 border-border bg-card p-4 text-center shadow-soft">
           <Eye className="mx-auto mb-2 h-5 w-5 text-accent" />
-          <div className={clsx('text-2xl font-black', aggregate.eyeContact >= 80 ? 'text-success' : 'text-warning')}>
+          <div className={clsx('text-2xl font-black', aggregate.eyeContact >= 80 ? 'text-steel' : 'text-warning')}>
             {aggregate.eyeContact}%
           </div>
           <div className="text-xs text-muted-fg">Eye Contact</div>
         </div>
         <div className="rounded-xl border-2 border-border bg-card p-4 text-center shadow-soft">
           <Trophy className="mx-auto mb-2 h-5 w-5 text-tertiary" />
-          <div className="text-2xl font-black text-success">{bestQ?.analysis?.overallScore?.toFixed(1) ?? 'N/A'}</div>
+          <div className="text-2xl font-black text-steel">{bestQ?.analysis?.overallScore?.toFixed(1) ?? 'N/A'}</div>
           <div className="text-xs text-muted-fg">Best Question</div>
         </div>
         <div className="rounded-xl border-2 border-border bg-card p-4 text-center shadow-soft">

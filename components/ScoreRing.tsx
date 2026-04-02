@@ -8,10 +8,11 @@ interface Props {
   animated?: boolean
 }
 
+/** Navy / steel / warm warning / muted danger — restrained, not neon */
 function getColor(score: number): string {
-  if (score >= 7) return '#8B5CF6'
-  if (score >= 4) return '#FBBF24'
-  return '#EF4444'
+  if (score >= 7) return '#1A2F45'
+  if (score >= 4) return '#8B7355'
+  return '#A85A62'
 }
 
 function getGrade(score: number): string {
@@ -46,7 +47,7 @@ export function ScoreRing({ score, label, subLabel, size = 120, animated = true 
             cy={size / 2}
             r={radius}
             fill="none"
-            stroke="#E2E8F0"
+            stroke="#E8EDF2"
             strokeWidth="7"
           />
           <circle

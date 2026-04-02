@@ -1,4 +1,46 @@
 import type { InterviewType, QuestionCategory } from './types'
+import { scopedStorageKey } from './storage-scope'
+
+/** Row shape from `public.responses` (browser or server select). */
+export type ResponsesTableRow = {
+  id: string
+  question_id: string
+  question_text: string
+  question_type: string
+  question_category: string
+  overall_score: number | string | null
+  content_score: number | null
+  structure_score: number | null
+  communication_score: number | null
+  eye_contact_percent: number | null
+  filler_count: number | null
+  words_per_minute: number | null
+  duration: number | null
+  is_mock: boolean | null
+  mock_session_id: string | null
+  created_at: string
+}
+
+export function progressEntryFromSupabaseResponse(row: ResponsesTableRow): ProgressEntry {
+  return {
+    id: row.id,
+    questionId: row.question_id,
+    questionText: row.question_text,
+    interviewType: row.question_type as InterviewType,
+    category: row.question_category as QuestionCategory,
+    overallScore: parseFloat(String(row.overall_score ?? 0)),
+    contentScore: row.content_score ?? 0,
+    structureScore: row.structure_score ?? 0,
+    communicationScore: row.communication_score ?? 0,
+    eyeContactPercent: row.eye_contact_percent ?? 0,
+    fillerCount: row.filler_count ?? 0,
+    wpm: row.words_per_minute ?? 0,
+    duration: row.duration ?? 0,
+    isMock: Boolean(row.is_mock),
+    mockSessionId: row.mock_session_id ?? undefined,
+    createdAt: row.created_at,
+  }
+}
 
 export interface ProgressEntry {
   id: string
@@ -19,8 +61,33 @@ export interface ProgressEntry {
   createdAt: string
 }
 
-const KEY = 'ie_history_v1'
+const BASE_KEY = 'ie_history_v1'
+/** Pre–user-scope single key (migrated once to scoped storage). */
+const LEGACY_UNSCOPED_KEY = 'ie_history_v1'
 const MAX_ENTRIES = 200
+
+let legacyMigrated = false
+
+function migrateLegacyOnce(): void {
+  if (legacyMigrated || typeof localStorage === 'undefined') return
+  legacyMigrated = true
+  try {
+    const legacy = localStorage.getItem(LEGACY_UNSCOPED_KEY)
+    if (!legacy) return
+    const guestKey = scopedStorageKey(BASE_KEY, null)
+    if (!localStorage.getItem(guestKey)) {
+      localStorage.setItem(guestKey, legacy)
+    }
+    localStorage.removeItem(LEGACY_UNSCOPED_KEY)
+  } catch {
+    /* ignore */
+  }
+}
+
+function historyKey(userId: string | null | undefined): string {
+  migrateLegacyOnce()
+  return scopedStorageKey(BASE_KEY, userId)
+}
 
 /** Keep first occurrence (newest-first lists keep the latest save). */
 export function dedupeProgressById(entries: ProgressEntry[]): ProgressEntry[] {
@@ -34,33 +101,36 @@ export function dedupeProgressById(entries: ProgressEntry[]): ProgressEntry[] {
   return out
 }
 
-export function saveProgress(entry: ProgressEntry): void {
+/**
+ * @param userId Supabase user id, or null/undefined for guest-only device history.
+ */
+export function saveProgress(entry: ProgressEntry, userId?: string | null): void {
   try {
-    const history = getHistory()
+    const key = historyKey(userId ?? null)
+    const history = getHistory(userId)
     const without = history.filter((e) => e.id !== entry.id)
     without.unshift(entry)
-    localStorage.setItem(KEY, JSON.stringify(without.slice(0, MAX_ENTRIES)))
+    localStorage.setItem(key, JSON.stringify(without.slice(0, MAX_ENTRIES)))
   } catch {
     // localStorage unavailable or full — non-fatal
   }
 }
 
-/** Raw list (may contain legacy duplicate ids — prefer getHistory for display). */
-function getHistoryRaw(): ProgressEntry[] {
+function getHistoryRaw(userId: string | null | undefined): ProgressEntry[] {
   try {
-    const raw = localStorage.getItem(KEY)
+    const raw = localStorage.getItem(historyKey(userId))
     return raw ? (JSON.parse(raw) as ProgressEntry[]) : []
   } catch {
     return []
   }
 }
 
-export function getHistory(): ProgressEntry[] {
-  const raw = getHistoryRaw()
+export function getHistory(userId?: string | null): ProgressEntry[] {
+  const raw = getHistoryRaw(userId)
   const deduped = dedupeProgressById(raw)
   if (deduped.length !== raw.length) {
     try {
-      localStorage.setItem(KEY, JSON.stringify(deduped))
+      localStorage.setItem(historyKey(userId ?? null), JSON.stringify(deduped))
     } catch {
       /* ignore */
     }
@@ -68,9 +138,9 @@ export function getHistory(): ProgressEntry[] {
   return deduped
 }
 
-export function clearHistory(): void {
+export function clearHistory(userId?: string | null): void {
   try {
-    localStorage.removeItem(KEY)
+    localStorage.removeItem(historyKey(userId ?? null))
   } catch {}
 }
 
@@ -135,8 +205,8 @@ export function computeStats(history: ProgressEntry[]): Stats | null {
     avgContent <= avgStructure && avgContent <= avgComm
       ? 'Content'
       : avgStructure <= avgContent && avgStructure <= avgComm
-      ? 'Structure'
-      : 'Communication'
+        ? 'Structure'
+        : 'Communication'
 
   return {
     totalSessions: history.length,

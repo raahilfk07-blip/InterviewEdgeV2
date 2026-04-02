@@ -18,22 +18,50 @@ import { shiftDrillQueue, getDrillQueue, recordDrillScore } from '@/lib/drill-se
 import { getPercentile } from '@/lib/percentile'
 import { getAgent } from '@/lib/agents'
 import { PercentileBadge } from '@/components/PercentileBadge'
-import { fetchWithRetry } from '@/lib/api-client'
+import { fetchWithRetry, readJsonResponse } from '@/lib/api-client'
 import { AppPageShell } from '@/components/AppPageShell'
 import { GazeReviewPanel } from '@/components/GazeReviewPanel'
+import { useUser } from '@/hooks/useUser'
+import { createClient } from '@/lib/supabase/client'
+import { sessionResponseFromDbRow } from '@/lib/session-response-from-db'
 import type { SessionResponse, TimestampedFeedback } from '@/lib/types'
+import { memo, callout } from '@/lib/content-emphasis'
+import { formatAnswerClassification, normalizeAnalysisResult } from '@/lib/format-analysis'
+import {
+  buildEyeContactFeedbackLine,
+  computeGazeSessionDerived,
+  describeGazeTranscriptOverlap,
+} from '@/lib/eye-tracking/gaze-interpretation'
 
-function EyeContactBar({ percent }: { percent: number }) {
-  const good = percent >= 80
-  const ok = percent >= 60
-  const color = good ? 'bg-success' : ok ? 'bg-warning' : 'bg-danger'
-  const label = good ? 'Excellent' : ok ? 'Needs Work' : 'Poor'
+function EyeContactBar({ percent, degraded }: { percent: number | null; degraded?: boolean }) {
+  if (degraded || percent == null) {
+    return (
+      <div>
+        <div className="mb-2 flex items-center justify-between text-sm">
+          <span className="font-semibold text-foreground">Camera alignment</span>
+          <span className="text-xs font-medium text-muted-fg">No reliable %</span>
+        </div>
+        <div className="h-2.5 w-full overflow-hidden rounded-full bg-muted">
+          <div className="h-full w-[40%] rounded-full bg-muted-fg/25" title="Indeterminate — weak tracking" />
+        </div>
+        <div className="mt-1.5 flex justify-between text-[10px] text-muted-fg">
+          <span>—</span>
+          <span>Requires clearer face lock</span>
+          <span>—</span>
+        </div>
+      </div>
+    )
+  }
+  const good = percent >= 78
+  const ok = percent >= 58
+  const color = good ? 'bg-steel' : ok ? 'bg-warning' : 'bg-danger'
+  const label = good ? 'Strong' : ok ? 'Mixed' : 'Needs work'
   return (
     <div>
       <div className="mb-2 flex items-center justify-between text-sm">
-        <span className="font-semibold text-foreground">Eye Contact</span>
-        <span className={clsx('font-bold', good ? 'text-success' : ok ? 'text-warning' : 'text-danger')}>
-          {percent}% · {label}
+        <span className="font-semibold text-foreground">Camera alignment</span>
+        <span className={clsx('font-bold', good ? 'text-steel' : ok ? 'text-warning' : 'text-danger')}>
+          ~{percent}% · {label}
         </span>
       </div>
       <div className="h-2.5 w-full overflow-hidden rounded-full bg-muted">
@@ -44,7 +72,7 @@ function EyeContactBar({ percent }: { percent: number }) {
       </div>
       <div className="mt-1.5 flex justify-between text-[10px] text-muted-fg">
         <span>0%</span>
-        <span className="text-muted-fg">Target: 80–90%</span>
+        <span className="text-muted-fg">Directional estimate</span>
         <span>100%</span>
       </div>
     </div>
@@ -72,7 +100,7 @@ function TimestampBadge({ item }: { item: TimestampedFeedback }) {
   const secs = item.time % 60
   const ts = mins > 0 ? `${mins}:${String(secs).padStart(2, '0')}` : `0:${String(secs).padStart(2, '0')}`
   const colorMap = {
-    positive: 'border-2 border-success/40 bg-success/10 text-success',
+    positive: 'border-2 border-steel/35 bg-steel/10 text-steel',
     warning: 'border-2 border-warning/40 bg-warning/10 text-warning',
     improvement: 'border-2 border-accent/40 bg-accent/10 text-accent',
   }
@@ -87,30 +115,37 @@ function TimestampBadge({ item }: { item: TimestampedFeedback }) {
 }
 
 function TranscriptSection({ transcript, fillerWords }: { transcript: string; fillerWords: Record<string, number> }) {
+  const escapeHtml = (value: string): string =>
+    value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+
   const fillerList = Object.keys(fillerWords).filter((w) => fillerWords[w] > 0)
 
   // Highlight filler words in transcript
-  let highlighted = transcript
+  let highlighted = escapeHtml(transcript)
   fillerList.sort((a, b) => b.length - a.length).forEach((word) => {
     const regex = new RegExp(`\\b(${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})\\b`, 'gi')
     highlighted = highlighted.replace(
       regex,
-      `<mark class="rounded px-0.5 bg-warning/30 text-warning font-semibold">$1</mark>`
+      `<mark class="transcript-filler-mark">$1</mark>`
     )
   })
 
   return (
     <div>
       {fillerList.length > 0 && (
-        <p className="mb-3 text-xs text-muted-fg">
+        <p className="mb-3 text-xs leading-relaxed text-muted-fg">
           Filler words are{' '}
-          <mark className="rounded px-0.5 bg-warning/30 text-warning font-semibold not-italic">
-            highlighted
-          </mark>
+          <mark className="transcript-filler-mark text-xs">highlighted</mark>{' '}
+          in your answer below.
         </p>
       )}
       <div
-        className="leading-relaxed text-sm text-foreground"
+        className="content-memo rounded-xl border border-border bg-muted/30 px-4 py-4"
         dangerouslySetInnerHTML={{
           __html: highlighted || '<em class="text-muted-fg">No transcript available.</em>',
         }}
@@ -124,6 +159,9 @@ type FeedbackLoadState = 'loading' | 'ready' | 'missing' | 'incomplete'
 function FeedbackPage() {
   const router = useRouter()
   const params = useSearchParams()
+  const { user, loading: userLoading } = useUser()
+  /** Matches CV/session stores and sessionStore scoping (guest vs account). */
+  const scopeId = user?.id ?? null
   const [loadState, setLoadState] = useState<FeedbackLoadState>('loading')
   const [response, setResponse] = useState<SessionResponse | null>(null)
   const [cloudSyncWarning, setCloudSyncWarning] = useState<string | null>(null)
@@ -134,109 +172,180 @@ function FeedbackPage() {
   const videoRef = useRef<HTMLVideoElement>(null)
 
   const savedRef = useRef(false)
+
+  const uuidRe =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
   useEffect(() => {
-    const id = params.get('id')
-    const data = sessionStore.getResponse(id ?? undefined)
-    if (data?.analysis) {
-      setResponse(data)
-      setLoadState('ready')
-      if (data.videoUrl && videoRef.current) {
-        videoRef.current.src = data.videoUrl
-      }
-      const cvQueue = getCVMockQueue()
-      if (cvQueue.length > 0) setNextCVQuestionId(cvQueue[0])
+    if (userLoading) return
+    let cancelled = false
 
-      const drillQueue = getDrillQueue()
-      if (drillQueue.length > 0) {
-        setNextDrillQuestionId(drillQueue[0])
-      }
-      const progressDedupeKey = `ie_progress_saved_${data.id}`
-      const alreadySaved =
-        typeof window !== 'undefined' && sessionStorage.getItem(progressDedupeKey) === '1'
+    async function load() {
+      const id = params.get('id')
 
-      if (!savedRef.current && data.analysis && !alreadySaved) {
-        savedRef.current = true
-        try {
-          sessionStorage.setItem(progressDedupeKey, '1')
-        } catch {
-          /* quota / private mode */
-        }
-        recordDrillScore(data.analysis.overallScore)
-        saveProgress({
-          id: data.id,
-          questionId: data.question.id,
-          questionText: data.question.text,
-          interviewType: data.question.type,
-          category: data.question.category,
-          overallScore: data.analysis.overallScore,
-          contentScore: data.analysis.contentScore,
-          structureScore: data.analysis.structureScore,
-          communicationScore: data.analysis.communicationScore,
-          eyeContactPercent: data.eyeContactPercent,
-          fillerCount: data.analysis.fillerCount,
-          wpm: data.analysis.wordsPerMinute,
-          duration: data.duration,
-          isMock: false,
-          createdAt: data.createdAt,
-        })
-        recordPractice()
-
-        const source = new URLSearchParams(window.location.search).get('source') || 'question_bank'
-        const payload = {
-          questionId: data.question.id,
-          questionText: data.question.text,
-          questionType: data.question.type,
-          questionCategory: data.question.category,
-          transcript: data.transcript,
-          videoKey: (data as { videoKey?: string }).videoKey || null,
-          duration: data.duration,
-          eyeContactPercent: data.eyeContactPercent,
-          overallScore: data.analysis.overallScore,
-          contentScore: data.analysis.contentScore,
-          structureScore: data.analysis.structureScore,
-          communicationScore: data.analysis.communicationScore,
-          analysis: data.analysis,
-          fillerCount: data.analysis.fillerCount,
-          wordsPerMinute: data.analysis.wordsPerMinute,
-          isMock: false,
-          source,
-        }
-
-        void (async () => {
-          try {
-            const [saveRes, streakRes] = await Promise.all([
-              fetchWithRetry(
-                '/api/save-response',
-                {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(payload),
-                },
-                2,
-                60_000
-              ),
-              fetchWithRetry('/api/sync-streak', { method: 'POST' }, 2, 30_000),
-            ])
-            if (!saveRes.ok || !streakRes.ok) {
-              setCloudSyncWarning(
-                'Could not sync this session to the cloud. Your scores are still saved on this device.'
-              )
-            }
-          } catch {
-            setCloudSyncWarning(
-              'Could not sync this session to the cloud. Your scores are still saved on this device.'
-            )
+      if (id && uuidRe.test(id) && user) {
+        const supabase = createClient()
+        const { data: row } = await supabase.from('responses').select('*').eq('id', id).maybeSingle()
+        if (cancelled) return
+        if (row) {
+          const sr = sessionResponseFromDbRow(row)
+          setResponse(sr)
+          setLoadState('ready')
+          savedRef.current = true
+          if (sr.videoUrl && videoRef.current) {
+            videoRef.current.src = sr.videoUrl
           }
-        })()
+          const cvQueue = getCVMockQueue(scopeId)
+          if (cvQueue.length > 0) setNextCVQuestionId(cvQueue[0])
+          const drillQueue = getDrillQueue()
+          if (drillQueue.length > 0) setNextDrillQuestionId(drillQueue[0])
+          return
+        }
       }
-    } else if (data && !data.analysis) {
-      setResponse(data)
-      setLoadState('incomplete')
-    } else {
-      setLoadState('missing')
+
+      const data = sessionStore.getResponse(id ?? undefined, scopeId)
+      if (data?.analysis) {
+        setResponse(data)
+        setLoadState('ready')
+        if (data.videoUrl && videoRef.current) {
+          videoRef.current.src = data.videoUrl
+        }
+        const cvQueue = getCVMockQueue(scopeId)
+        if (cvQueue.length > 0) setNextCVQuestionId(cvQueue[0])
+
+        const drillQueue = getDrillQueue()
+        if (drillQueue.length > 0) {
+          setNextDrillQuestionId(drillQueue[0])
+        }
+        const progressDedupeKey = `ie_progress_saved_${user?.id ?? 'guest'}_${data.id}`
+        const alreadySaved =
+          typeof window !== 'undefined' && sessionStorage.getItem(progressDedupeKey) === '1'
+
+        if (!savedRef.current && data.analysis && !alreadySaved) {
+          savedRef.current = true
+          try {
+            sessionStorage.setItem(progressDedupeKey, '1')
+          } catch {
+            /* quota / private mode */
+          }
+          recordDrillScore(data.analysis.overallScore)
+          saveProgress(
+            {
+              id: data.id,
+              questionId: data.question.id,
+              questionText: data.question.text,
+              interviewType: data.question.type,
+              category: data.question.category,
+              overallScore: data.analysis.overallScore,
+              contentScore: data.analysis.contentScore,
+              structureScore: data.analysis.structureScore,
+              communicationScore: data.analysis.communicationScore,
+              eyeContactPercent: data.eyeContactPercent,
+              fillerCount: data.analysis.fillerCount,
+              wpm: data.analysis.wordsPerMinute,
+              duration: data.duration,
+              isMock: false,
+              createdAt: data.createdAt,
+            },
+            scopeId
+          )
+          recordPractice(scopeId)
+
+          const source = new URLSearchParams(window.location.search).get('source') || 'question_bank'
+          const payload: Record<string, unknown> = {
+            questionId: data.question.id,
+            questionText: data.question.text,
+            questionType: data.question.type,
+            questionCategory: data.question.category,
+            transcript: data.transcript,
+            videoKey: data.videoKey ?? null,
+            duration: data.duration,
+            eyeContactPercent: data.eyeContactPercent,
+            overallScore: data.analysis.overallScore,
+            contentScore: data.analysis.contentScore,
+            structureScore: data.analysis.structureScore,
+            communicationScore: data.analysis.communicationScore,
+            analysis: data.analysis,
+            fillerCount: data.analysis.fillerCount,
+            wordsPerMinute: data.analysis.wordsPerMinute,
+            isMock: false,
+            source,
+          }
+          if (uuidRe.test(data.id)) payload.id = data.id
+
+          if (!user) {
+            setCloudSyncWarning(
+              'Sign in to save this session to your account. Scores are stored on this device only.'
+            )
+          } else {
+            void (async () => {
+              try {
+                const [saveRes, streakRes] = await Promise.all([
+                  fetchWithRetry(
+                    '/api/save-response',
+                    {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify(payload),
+                    },
+                    2,
+                    60_000
+                  ),
+                  fetchWithRetry('/api/sync-streak', { method: 'POST' }, 2, 30_000),
+                ])
+                type SaveResponse = { saved: boolean; usageIncrementFailed?: boolean }
+                type SyncStreakResponse = { synced: boolean; streak?: number }
+                const saveJson = await readJsonResponse<SaveResponse>(saveRes)
+                const streakJson = await readJsonResponse<SyncStreakResponse>(streakRes)
+                if (!saveJson.saved || !streakJson.synced) {
+                  setCloudSyncWarning(
+                    'Could not sync this session to the cloud. Your scores are still saved on this device.'
+                  )
+                }
+              } catch {
+                setCloudSyncWarning(
+                  'Could not sync this session to the cloud. Your scores are still saved on this device.'
+                )
+              }
+            })()
+          }
+        }
+      } else if (data && !data.analysis) {
+        setResponse(data)
+        setLoadState('incomplete')
+      } else {
+        setLoadState('missing')
+      }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params])
+
+    void load()
+    return () => {
+      cancelled = true
+    }
+  }, [params, user, userLoading])
+
+  useEffect(() => {
+    if (!response?.videoKey || response.videoUrl) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const res = await fetch('/api/video-url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ videoKey: response.videoKey }),
+        })
+        if (!res.ok) return
+        const j = (await res.json()) as { url?: string }
+        if (cancelled || !j.url) return
+        setResponse((r) => (r ? { ...r, videoUrl: j.url } : r))
+      } catch {
+        /* ignore */
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [response?.videoKey, response?.videoUrl])
 
   if (loadState === 'loading') {
     return (
@@ -297,7 +406,8 @@ function FeedbackPage() {
     )
   }
 
-  const { question, transcript, analysis, eyeContactPercent, duration } = response
+  const { question, transcript, analysis: rawAnalysis, eyeContactPercent, duration } = response
+  const analysis = normalizeAnalysisResult(rawAnalysis)
   const agent = getAgent(question.type, question.category)
   const { contentScore, structureScore, communicationScore, overallScore } = analysis
   const p = getPercentile(overallScore, 'overall')
@@ -305,9 +415,44 @@ function FeedbackPage() {
   const totalFillers = analysis.fillerCount
   const wpm = analysis.wordsPerMinute
   const wpmLabel = wpm < 100 ? 'Too slow' : wpm > 180 ? 'Too fast' : 'Good pace'
-  const wpmColor = wpm < 100 || wpm > 180 ? 'text-warning' : 'text-success'
+  const wpmColor = wpm < 100 || wpm > 180 ? 'text-warning' : 'text-steel'
 
   const fillerEntries = Object.entries(analysis.fillerWords).filter(([, c]) => c > 0)
+
+  const gazeSummaryForUi =
+    response.gazeTrackingSummary ??
+    (response.gazeTimeline && response.gazeTimeline.length > 0
+      ? computeGazeSessionDerived(response.gazeTimeline, duration).gazeTrackingSummary
+      : null)
+
+  const eyeFeedbackFromSummary =
+    gazeSummaryForUi != null
+      ? buildEyeContactFeedbackLine({
+          percent: gazeSummaryForUi.weightedPercent,
+          summary: gazeSummaryForUi,
+          durationSec: duration,
+        })
+      : null
+
+  const eyeDisplayPercent =
+    gazeSummaryForUi?.weightedPercent != null ? gazeSummaryForUi.weightedPercent : eyeContactPercent
+
+  const gazeSegmentsForPanel =
+    response.gazeSegments ??
+    (response.gazeTimeline && response.gazeTimeline.length > 0
+      ? computeGazeSessionDerived(response.gazeTimeline, duration).gazeSegments
+      : undefined)
+
+  const gazeTranscriptNote =
+    gazeSegmentsForPanel &&
+    gazeSegmentsForPanel.length > 0 &&
+    analysis.timestampedFeedback.length > 0
+      ? describeGazeTranscriptOverlap({
+          segments: gazeSegmentsForPanel,
+          timestampedFeedback: analysis.timestampedFeedback,
+          durationSec: duration,
+        })
+      : null
 
   return (
     <AppPageShell maxWidth="5xl">
@@ -352,7 +497,7 @@ function FeedbackPage() {
             <button
               type="button"
               onClick={() => {
-                const nextId = shiftCVMockQueue()
+                const nextId = shiftCVMockQueue(scopeId)
                 if (nextId) router.push(`/interview/session?questionId=${nextId}&source=cv`)
               }}
               className="btn-pop flex flex-shrink-0 items-center gap-2 rounded-2xl border-2 border-foreground bg-primary px-4 py-2.5 text-sm font-bold text-accent-fg shadow-pop"
@@ -386,13 +531,90 @@ function FeedbackPage() {
         </div>
       </div>
 
-      {/* ── Summary ───────────────────────────────────────────────────── */}
-      <div className="mb-6 rounded-2xl border-2 border-accent/30 bg-accent/5 p-5 shadow-soft">
-        <div className="mb-2 flex items-center gap-2 text-sm font-bold text-accent">
-          <Zap className="h-4 w-4" />
-          {agent.name}
+      {/* ── How you were read + debrief ─────────────────────────────── */}
+      <div className="mb-6 rounded-2xl border-2 border-accent/25 bg-gradient-to-br from-accent/[0.06] to-card p-5 shadow-soft sm:p-6">
+        <div className="mb-4 border-b border-accent/15 pb-3">
+          <div className="flex items-center gap-2 font-heading text-xs font-bold uppercase tracking-[0.14em] text-accent">
+            <Zap className="h-4 w-4 shrink-0" aria-hidden />
+            {agent.name}
+          </div>
+          <p className="mt-1.5 text-[11px] font-medium leading-snug text-muted-fg">
+            How you were read — then a short debrief. Grounded in what you actually said.
+          </p>
         </div>
-        <p className="leading-relaxed text-foreground">{analysis.summary}</p>
+
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          {analysis.answerClassification && (
+            <span className="rounded-full border-2 border-foreground/10 bg-card px-3 py-1 text-xs font-bold text-foreground shadow-soft">
+              {formatAnswerClassification(String(analysis.answerClassification))}
+            </span>
+          )}
+          {typeof analysis.wouldMoveOn === 'boolean' && (
+            <span
+              className={clsx(
+                'rounded-full border-2 px-3 py-1 text-xs font-bold',
+                analysis.wouldMoveOn
+                  ? 'border-steel/35 bg-steel/10 text-steel'
+                  : 'border-warning/40 bg-warning/10 text-warning'
+              )}
+            >
+              {analysis.wouldMoveOn ? 'Would move on' : 'Would probe further'}
+            </span>
+          )}
+          {analysis.followUpRecommended && analysis.followUpQuestion && (
+            <span className="rounded-full border-2 border-accent/35 bg-accent/10 px-3 py-1 text-xs font-bold text-foreground">
+              Follow-up suggested
+            </span>
+          )}
+        </div>
+
+        {analysis.interviewerJudgement && (
+          <blockquote className="mb-4 border-l-[3px] border-accent pl-4">
+            <p className={`${memo.kicker} mb-1 text-accent`}>Interviewer read</p>
+            <p className="text-base font-semibold leading-relaxed text-foreground">{analysis.interviewerJudgement}</p>
+          </blockquote>
+        )}
+
+        {analysis.followUpRecommended && analysis.followUpQuestion && (
+          <div className="mb-4 rounded-xl border-2 border-border bg-muted/40 px-4 py-3 shadow-soft">
+            <p className={`${memo.kicker} mb-1`}>In-room follow-up</p>
+            <p className={`${memo.body} text-foreground`}>{analysis.followUpQuestion}</p>
+            {analysis.followUpMode && String(analysis.followUpMode) !== 'none' && (
+              <p className="mt-2 text-[10px] font-bold uppercase tracking-widest text-muted-fg">
+                Mode · {String(analysis.followUpMode)}
+              </p>
+            )}
+          </div>
+        )}
+
+        <div className="space-y-3">
+          <p className={`${memo.kicker} text-foreground`}>Debrief</p>
+          <p className={`${memo.body} max-w-prose text-foreground`}>{analysis.summary}</p>
+        </div>
+
+        {analysis.modelComparison && (
+          <div className={`${callout.neutral} mt-5 border-l-[3px] border-l-steel/50`}>
+            <p className={`${memo.kicker} mb-1 text-steel`}>Benchmark gap</p>
+            <p className={`${memo.body} max-w-prose text-foreground`}>{analysis.modelComparison}</p>
+          </div>
+        )}
+
+        {(analysis.coachNote || analysis.nextFocusArea) && (
+          <div className="mt-5 flex flex-col gap-4 border-t border-accent/15 pt-4 sm:flex-row sm:items-start sm:justify-between">
+            {analysis.coachNote && (
+              <div className="min-w-0 flex-1">
+                <p className={`${memo.kicker} mb-1 text-steel`}>Next move</p>
+                <p className={`${memo.body} max-w-prose`}>{analysis.coachNote}</p>
+              </div>
+            )}
+            {analysis.nextFocusArea && (
+              <div className="sm:max-w-[min(100%,20rem)] sm:text-right">
+                <p className={`${memo.kicker} mb-1 text-muted-fg`}>Focus area</p>
+                <p className="text-sm font-bold text-foreground">{analysis.nextFocusArea}</p>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="grid gap-6 lg:grid-cols-5">
@@ -404,14 +626,17 @@ function FeedbackPage() {
               videoUrl={response.videoUrl}
               timestampedFeedback={analysis.timestampedFeedback}
               duration={duration}
-              eyeContactPercent={eyeContactPercent}
+              eyeContactPercent={eyeDisplayPercent}
+              eyeContactDegraded={eyeFeedbackFromSummary?.degraded ?? false}
               seekTo={seekTo}
               onSeek={() => setSeekTo(null)}
             />
           ) : (
             <div className="rounded-2xl border-2 border-border bg-muted/50 p-5 text-center">
               <p className="text-sm text-muted-fg">
-                Video replay is only available during the current session. The transcript and scores below are permanently saved.
+                {response.videoKey
+                  ? 'Loading video replay from your account… If it does not appear, your network may have blocked the download.'
+                  : 'Video replay is only available during the current session or when you are signed in and the recording was uploaded. Transcript and scores are still available below.'}
               </p>
             </div>
           )}
@@ -419,7 +644,7 @@ function FeedbackPage() {
           {/* Transcript */}
           <div className="rounded-2xl border-2 border-foreground bg-card p-5 shadow-soft">
             <h2 className="mb-4 flex items-center gap-2 font-heading text-sm font-bold text-foreground">
-              <MessageSquare className="h-4 w-4 text-accent" />
+              <MessageSquare className="h-4 w-4 text-accent" aria-hidden />
               Your transcript
             </h2>
             <TranscriptSection
@@ -471,26 +696,34 @@ function FeedbackPage() {
                 )}
               </button>
               {showModelAnswer && (
-                <div className="mt-4 space-y-4 border-t-2 border-border pt-4">
-                  <p className="text-sm leading-relaxed text-foreground">{question.modelAnswer}</p>
-                  <div className="rounded-xl border-2 border-border bg-surface p-3">
-                    <p className="mb-2 text-xs font-bold uppercase tracking-widest text-muted-fg">AI comparison</p>
-                    <p className="text-sm text-muted-fg">{analysis.modelComparison}</p>
+                <div className="mt-4 space-y-5 border-t-2 border-border pt-5">
+                  <div>
+                    <p className={`${memo.kicker} mb-2 text-muted-fg`}>Benchmark answer</p>
+                    <p className={`${memo.body} max-w-prose`}>{question.modelAnswer}</p>
                   </div>
+                  <p className="text-xs leading-relaxed text-muted-fg">
+                    The &ldquo;Benchmark gap&rdquo; above compares your take to a top-decile answer for this seat.
+                  </p>
                   {question.keyPoints.length > 0 && (
                     <div>
-                      <p className="mb-2 text-xs font-bold uppercase tracking-widest text-muted-fg">Key points</p>
+                      <p className={`${memo.kicker} mb-3`}>Key points checklist</p>
                       <div className="flex flex-col gap-2">
                         {question.keyPoints.map((kp) => {
                           const covered = analysis.keyPointsCovered.some((c) =>
                             c.toLowerCase().includes(kp.toLowerCase().slice(0, 20))
                           )
                           return (
-                            <div key={kp} className="flex items-start gap-2.5 text-sm">
+                            <div
+                              key={kp}
+                              className={clsx(
+                                'key-point-row',
+                                covered ? 'border-steel/20 bg-steel/[0.07]' : 'border-border bg-muted/30 opacity-90'
+                              )}
+                            >
                               {covered ? (
-                                <CheckCircle2 className="mt-0.5 h-4 w-4 flex-shrink-0 text-success" />
+                                <CheckCircle2 className="mt-0.5 h-4 w-4 flex-shrink-0 text-steel" aria-hidden />
                               ) : (
-                                <XCircle className="mt-0.5 h-4 w-4 flex-shrink-0 text-danger" />
+                                <XCircle className="mt-0.5 h-4 w-4 flex-shrink-0 text-danger" aria-hidden />
                               )}
                               <span className={covered ? 'text-foreground' : 'text-muted-fg'}>{kp}</span>
                             </div>
@@ -503,35 +736,49 @@ function FeedbackPage() {
               )}
             </div>
           ) : (
-            <div className="rounded-2xl border-2 border-foreground bg-card p-5 shadow-soft">
-              <div className="mb-2 flex items-center gap-2 font-heading text-sm font-bold text-foreground">
-                <TrendingUp className="h-4 w-4 text-tertiary" />
-                AI assessment
-              </div>
-              <p className="text-sm leading-relaxed text-muted-fg">{analysis.modelComparison}</p>
+            <div className="rounded-2xl border border-border bg-muted/30 p-5 shadow-soft">
+              <p className="text-sm leading-relaxed text-muted-fg">
+                No benchmark script for this prompt (e.g. CV-generated). The &ldquo;Benchmark gap&rdquo; in the debrief
+                above is still your comparison to a top-decile answer for this seat.
+              </p>
             </div>
           )}
         </div>
 
         {/* ── Right Column ────────────────────────────────────────────── */}
         <div className="flex flex-col gap-6 lg:col-span-2">
-          {/* Eye contact */}
+          {/* Camera alignment / gaze */}
           <div className="rounded-2xl border-2 border-foreground bg-card p-5 shadow-soft">
             <h2 className="mb-4 flex items-center gap-2 font-heading text-sm font-bold text-foreground">
               <Eye className="h-4 w-4 text-accent" />
-              Eye contact
+              {eyeFeedbackFromSummary?.headline ?? 'Camera alignment'}
             </h2>
-            <EyeContactBar percent={eyeContactPercent} />
-            {eyeContactPercent < 80 && (
-              <p className="mt-3 text-xs leading-relaxed text-muted-fg">
-                You maintained direct camera contact for {eyeContactPercent}% of your answer. Aim for
-                80–90% — looking away reads as uncertainty in HireVue recordings.
-              </p>
+            <EyeContactBar
+              percent={eyeFeedbackFromSummary?.degraded ? null : eyeDisplayPercent}
+              degraded={eyeFeedbackFromSummary?.degraded ?? false}
+            />
+            {eyeFeedbackFromSummary ? (
+              <p className="mt-3 text-xs leading-relaxed text-muted-fg">{eyeFeedbackFromSummary.detail}</p>
+            ) : (
+              <>
+                {eyeDisplayPercent < 80 && (
+                  <p className="mt-3 text-xs leading-relaxed text-muted-fg">
+                    Estimated camera engagement about {eyeDisplayPercent}% — directional, not exact without reliable
+                    face tracking. Aim for steady lens contact on key points; improve lighting and framing for a clearer
+                    read next time.
+                  </p>
+                )}
+                {eyeDisplayPercent >= 80 && (
+                  <p className="mt-3 text-xs leading-relaxed text-steel">
+                    Strong estimated camera engagement — this usually reads as confident in video review when tracking
+                    is reliable.
+                  </p>
+                )}
+              </>
             )}
-            {eyeContactPercent >= 80 && (
-              <p className="mt-3 text-xs leading-relaxed text-success">
-                Strong eye contact — you looked directly at the camera for {eyeContactPercent}% of your
-                answer. This projects confidence in recorded interviews.
+            {gazeTranscriptNote && (
+              <p className="mt-3 text-xs leading-relaxed text-muted-fg border-l-2 border-border pl-3">
+                {gazeTranscriptNote}
               </p>
             )}
             {response.gazeTimeline && response.gazeTimeline.length > 0 && (
@@ -539,7 +786,11 @@ function FeedbackPage() {
                 <h3 className="mb-3 font-heading text-xs font-bold uppercase tracking-widest text-muted-fg">
                   Where your eyes were looking
                 </h3>
-                <GazeReviewPanel samples={response.gazeTimeline} durationSec={duration} />
+                <GazeReviewPanel
+                  samples={response.gazeTimeline}
+                  durationSec={duration}
+                  segments={gazeSegmentsForPanel}
+                />
               </div>
             )}
           </div>
@@ -563,7 +814,7 @@ function FeedbackPage() {
                 label="Filler Words"
                 value={totalFillers}
                 sub={totalFillers === 0 ? 'Perfect' : totalFillers <= 3 ? 'Good' : 'Reduce these'}
-                valueClass={totalFillers === 0 ? 'text-success' : totalFillers <= 3 ? 'text-warning' : 'text-danger'}
+                valueClass={totalFillers === 0 ? 'text-steel' : totalFillers <= 3 ? 'text-warning' : 'text-danger'}
               />
               <Stat
                 label="Word Count"
@@ -584,27 +835,31 @@ function FeedbackPage() {
           </div>
 
           {/* Strengths + Improvements */}
-          <div className="rounded-2xl border-2 border-foreground bg-card p-5 shadow-soft">
-            <h2 className="mb-4 font-heading text-sm font-bold text-foreground">What went well / what to improve</h2>
-            <div className="grid gap-6 sm:grid-cols-2">
-              <div>
-                <p className="mb-2 text-xs font-bold uppercase tracking-widest text-success">Strengths</p>
-                <ul className="space-y-2">
+          <div className="rounded-2xl border-2 border-foreground bg-card p-5 shadow-soft sm:p-6">
+            <h2 className="mb-5 border-b border-border pb-3 font-heading text-sm font-bold text-foreground">
+              What went well / what to improve
+            </h2>
+            <div className="grid gap-5 sm:grid-cols-2 sm:gap-6">
+              <div className={callout.positive}>
+                <p className={`${memo.kicker} mb-3 text-steel`}>Strengths</p>
+                <ul className="space-y-3">
                   {analysis.strengths.map((s, i) => (
-                    <li key={i} className="flex gap-2 text-sm text-foreground">
-                      <span className="mt-1.5 h-1.5 w-1.5 flex-shrink-0 rounded-full bg-success" />
-                      {s}
+                    <li key={i} className="flex gap-2.5 text-sm leading-relaxed text-foreground">
+                      <span className="mt-2 h-1 w-1 flex-shrink-0 rounded-full bg-steel" aria-hidden />
+                      <span>{s}</span>
                     </li>
                   ))}
                 </ul>
               </div>
-              <div>
-                <p className="mb-2 text-xs font-bold uppercase tracking-widest text-warning">Improvements</p>
-                <ul className="space-y-2">
+              <div className={callout.caution}>
+                <p className={`${memo.kicker} mb-3 text-warning`}>Improvements</p>
+                <ul className="space-y-3">
                   {analysis.improvements.map((imp, i) => (
-                    <li key={i} className="flex gap-2 text-sm text-foreground">
-                      <span className="mt-1.5 h-1.5 w-1.5 flex-shrink-0 rounded-full bg-warning" />
-                      {imp}
+                    <li key={i} className="flex gap-2.5 text-sm leading-relaxed text-foreground">
+                      <span className="mt-1.5 font-semibold text-warning" aria-hidden>
+                        →
+                      </span>
+                      <span>{imp}</span>
                     </li>
                   ))}
                 </ul>

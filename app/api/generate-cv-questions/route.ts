@@ -3,21 +3,32 @@ import { NextRequest } from 'next/server'
 import { generateCvQuestionsBodySchema, cvQuestionsArraySchema } from '@/lib/schemas/api'
 import { cvPremiumModel } from '@/lib/anthropic-models'
 import { buildCvQuestionsPrompt } from '@/lib/prompts/cv-questions'
+import type { InterviewType } from '@/lib/types'
+import { requireAnthropicKey } from '@/lib/server-env'
+import { jsonError } from '@/lib/api-response'
 
 export async function POST(req: NextRequest) {
   try {
+    const missingKey = requireAnthropicKey()
+    if (missingKey) return missingKey
+
     const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
-    const json = await req.json()
+    let json: unknown
+    try {
+      json = await req.json()
+    } catch {
+      return jsonError('Invalid JSON body', 400, 'INVALID_BODY')
+    }
     const parsed = generateCvQuestionsBodySchema.safeParse(json)
     if (!parsed.success) {
-      return Response.json({ error: 'Invalid request body', details: parsed.error.flatten().fieldErrors }, { status: 400 })
+      return Response.json({ error: 'Invalid request body', code: 'INVALID_BODY', details: parsed.error.flatten().fieldErrors }, { status: 400 })
     }
 
     const { cvData, interviewType, count } = parsed.data
 
     const prompt = buildCvQuestionsPrompt({
       cvData: cvData as Record<string, unknown>,
-      interviewType,
+      interviewType: interviewType as InterviewType,
       count,
     })
 
@@ -28,7 +39,15 @@ export async function POST(req: NextRequest) {
     })
 
     const raw = message.content[0].type === 'text' ? message.content[0].text : ''
-    const cleaned = raw.replace(/^```json\s*/i, '').replace(/\s*```$/i, '').trim()
+    const stripped = raw.replace(/^```json\s*/i, '').replace(/\s*```$/i, '').trim()
+    let cleaned = stripped
+    try {
+      JSON.parse(stripped)
+    } catch {
+      const start = stripped.indexOf('[')
+      const end = stripped.lastIndexOf(']')
+      if (start >= 0 && end > start) cleaned = stripped.slice(start, end + 1)
+    }
 
     let questionsJson: unknown
     try {
@@ -63,7 +82,6 @@ export async function POST(req: NextRequest) {
     return Response.json({ questions: validated.data })
   } catch (err: unknown) {
     console.error('Question generation error:', err)
-    const message = err instanceof Error ? err.message : 'Failed to generate questions'
-    return Response.json({ error: message }, { status: 500 })
+    return jsonError('Failed to generate questions. Please try again.', 500, 'SERVER_ERROR')
   }
 }

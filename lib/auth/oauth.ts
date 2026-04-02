@@ -4,7 +4,8 @@ export type OAuthProvider = 'google' | 'azure'
 
 /**
  * Public site URL for OAuth redirects (must match Supabase “Site URL” / redirect allow-list).
- * Set in production: NEXT_PUBLIC_SITE_URL=https://yourdomain.com
+ * Set in production (e.g. Netlify): NEXT_PUBLIC_SITE_URL=https://yourdomain.netlify.app
+ * Without it, the browser falls back to `window.location.origin` (fine for localhost).
  */
 export function getOAuthRedirectBase(): string {
   if (typeof window !== 'undefined') {

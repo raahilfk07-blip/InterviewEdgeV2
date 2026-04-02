@@ -1,28 +1,37 @@
 import { NextRequest } from 'next/server'
 import { createServerSupabase } from '@/lib/supabase/server'
 import { saveResponseBodySchema } from '@/lib/schemas/api'
+import { requireSupabasePublicEnv } from '@/lib/server-env'
 
 export async function POST(req: NextRequest) {
   try {
+    const envErr = requireSupabasePublicEnv()
+    if (envErr) return envErr
+
     const supabase = await createServerSupabase()
     const { data: { user } } = await supabase.auth.getUser()
 
     if (!user) {
-      return Response.json({ saved: false, reason: 'not_authenticated' })
+      return Response.json({ error: 'Not authenticated', code: 'NOT_AUTHENTICATED' }, { status: 401 })
     }
 
-    const json = await req.json()
+    let json: unknown
+    try {
+      json = await req.json()
+    } catch {
+      return Response.json({ error: 'Invalid JSON body', code: 'INVALID_BODY' }, { status: 400 })
+    }
     const parsed = saveResponseBodySchema.safeParse(json)
     if (!parsed.success) {
       return Response.json(
-        { saved: false, reason: 'invalid_body', details: parsed.error.flatten().fieldErrors },
+        { error: 'Invalid request body', code: 'INVALID_BODY', details: parsed.error.flatten().fieldErrors },
         { status: 400 }
       )
     }
 
     const body = parsed.data
 
-    const { error } = await supabase.from('responses').insert({
+    const row: Record<string, unknown> = {
       user_id: user.id,
       question_id: body.questionId,
       question_text: body.questionText,
@@ -42,7 +51,10 @@ export async function POST(req: NextRequest) {
       is_mock: body.isMock,
       mock_session_id: body.mockSessionId ?? null,
       source: body.source,
-    })
+    }
+    if (body.id) row.id = body.id
+
+    const { error } = await supabase.from('responses').insert(row as never)
 
     if (error) {
       console.error('Save response error:', error)

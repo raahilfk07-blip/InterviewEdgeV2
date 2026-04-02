@@ -7,12 +7,14 @@ import {
   ArrowRight, Target, AlertTriangle, CheckCircle2, Loader2, Zap, TrendingUp,
 } from 'lucide-react'
 import clsx from 'clsx'
-import { getHistory, computeStats } from '@/lib/progress-store'
+import { getHistory, progressEntryFromSupabaseResponse, type ProgressEntry } from '@/lib/progress-store'
 import { analyseWeakSpots, type WeakSpotAnalysis } from '@/lib/weak-spot-engine'
 import { saveDrillPlan } from '@/lib/drill-session-store'
 import { getDrillResults } from '@/lib/drill-store'
 import type { DrillResult } from '@/lib/drill-store'
 import { AppPageShell } from '@/components/AppPageShell'
+import { useUser } from '@/hooks/useUser'
+import { createClient } from '@/lib/supabase/client'
 
 const DIMENSION_LABELS: Record<string, string> = {
   content: 'Content',
@@ -22,23 +24,66 @@ const DIMENSION_LABELS: Record<string, string> = {
 
 export default function DrillPage() {
   const router = useRouter()
+  const { user, loading: authLoading } = useUser()
   const [analysis, setAnalysis] = useState<WeakSpotAnalysis | null>(null)
   const [drillHistory, setDrillHistory] = useState<DrillResult[]>([])
   const [loading, setLoading] = useState(true)
   const [noData, setNoData] = useState(false)
 
   useEffect(() => {
-    const history = getHistory()
-    if (history.length < 2) {
-      setNoData(true)
+    if (authLoading) return
+
+    let cancelled = false
+    void (async () => {
+      let history: ProgressEntry[] = []
+      if (user) {
+        const supabase = createClient()
+        const { data } = await supabase
+          .from('responses')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: false })
+          .limit(200)
+        history = (data ?? []).map(progressEntryFromSupabaseResponse)
+        const { data: drills } = await supabase
+          .from('drill_results')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('completed_at', { ascending: false })
+          .limit(10)
+        if (!cancelled) {
+          setDrillHistory(
+            (drills ?? []).map((d) => ({
+              id: d.id,
+              weakSpot: d.weak_spot,
+              questionsCompleted: d.questions_completed ?? 0,
+              avgScore: Number(d.avg_score ?? 0),
+              previousAvg: Number(d.previous_avg ?? 0),
+              improvement: Number(d.improvement ?? 0),
+              completedAt: d.completed_at,
+            }))
+          )
+        }
+      } else {
+        history = getHistory(null)
+        if (!cancelled) setDrillHistory(getDrillResults(null))
+      }
+
+      if (cancelled) return
+      if (history.length < 2) {
+        setNoData(true)
+        setLoading(false)
+        return
+      }
+      const result = analyseWeakSpots(history)
+      setAnalysis(result)
       setLoading(false)
-      return
+    })()
+
+    return () => {
+      cancelled = true
     }
-    const result = analyseWeakSpots(history)
-    setAnalysis(result)
-    setDrillHistory(getDrillResults())
-    setLoading(false)
-  }, [])
+  }, [authLoading, user])
 
   function startDrill() {
     if (!analysis) return
@@ -128,7 +173,7 @@ export default function DrillPage() {
         </div>
 
         <div className="mb-4 rounded-xl border-2 border-border bg-surface p-3">
-          <div className="flex items-center gap-2 text-sm font-semibold text-success">
+          <div className="flex items-center gap-2 text-sm font-semibold text-steel">
             <TrendingUp className="h-4 w-4" />
             {recommendedPlan.targetImprovement}
           </div>
@@ -171,10 +216,10 @@ export default function DrillPage() {
                 >
                   <div className={clsx(
                     'flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full',
-                    improved ? 'bg-success/15 border-2 border-success/30' : 'bg-surface border-2 border-border'
+                    improved ? 'bg-steel/10 border-2 border-steel/30' : 'bg-surface border-2 border-border'
                   )}>
                     {improved
-                      ? <CheckCircle2 className="h-4 w-4 text-success" />
+                      ? <CheckCircle2 className="h-4 w-4 text-steel" />
                       : <AlertTriangle className="h-4 w-4 text-muted-fg" />
                     }
                   </div>
@@ -184,7 +229,7 @@ export default function DrillPage() {
                       {d.questionsCompleted} questions · avg {d.avgScore.toFixed(1)}/10
                     </p>
                   </div>
-                  <div className={clsx('text-sm font-bold', improved ? 'text-success' : 'text-muted-fg')}>
+                  <div className={clsx('text-sm font-bold', improved ? 'text-steel' : 'text-muted-fg')}>
                     {improved ? '+' : ''}{d.improvement.toFixed(1)}
                   </div>
                 </div>

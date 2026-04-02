@@ -1,10 +1,11 @@
-import type { GazeSample } from '@/lib/types'
+import type { GazeSample, GazeSegment } from '@/lib/types'
 import {
   GAZE_VERTICAL_MAX,
   GAZE_VERTICAL_MIN,
   GAZE_HORIZONTAL_MIN,
   GAZE_HORIZONTAL_MAX,
 } from '@/lib/eye-tracking/iris-gaze'
+import { computeGazeSessionDerived } from '@/lib/eye-tracking/gaze-interpretation'
 
 /** Human-readable direction for tooltips / legend */
 export function gazeVerticalLabel(avgV: number): string {
@@ -19,29 +20,87 @@ export function gazeHorizontalLabel(avgH: number): string {
   return 'Horizontally centred'
 }
 
-/**
- * Short coaching copy for the review panel (spec: explain what the chart shows).
- */
-export function summarizeGazeTimeline(samples: GazeSample[]): string {
-  if (samples.length === 0) {
-    return 'Eye tracking did not capture a timeline for this answer. The overall eye-contact score still reflects sampled moments.'
+function segmentKindLabel(k: GazeSegment['kind']): string {
+  switch (k) {
+    case 'on_camera':
+      return 'On camera'
+    case 'brief_glance_away':
+      return 'Brief glance away'
+    case 'sustained_off_camera':
+      return 'Sustained off camera'
+    case 'low_confidence':
+      return 'Uncertain tracking'
+    default:
+      return k
   }
-  const alignedN = samples.filter((s) => s.aligned).length
-  const alignedPct = Math.round((alignedN / samples.length) * 100)
-  const meanV = samples.reduce((a, s) => a + s.avgV, 0) / samples.length
-  const meanH = samples.reduce((a, s) => a + s.avgH, 0) / samples.length
+}
 
-  const verticalHint =
-    meanV > GAZE_VERTICAL_MAX + 0.04
-      ? ' On average your gaze sat lower in the frame — typical when reading the screen instead of the lens.'
-      : meanV < GAZE_VERTICAL_MIN - 0.04
-        ? ' Your gaze was often slightly high — check you are not looking above the webcam.'
-        : ''
+/**
+ * Coaching copy for the review panel — uses segments when available, else samples-only summary.
+ */
+export function summarizeGazeTimeline(
+  samples: GazeSample[],
+  durationSec: number,
+  segments?: GazeSegment[]
+): string {
+  if (samples.length === 0) {
+    return 'We did not capture a gaze trace for this answer. Lighting, angle, or brief face loss can cause this — your spoken feedback still stands on its own.'
+  }
 
-  const horizontalHint =
-    meanH < GAZE_HORIZONTAL_MIN - 0.05 || meanH > GAZE_HORIZONTAL_MAX + 0.05
-      ? ' Horizontal movement suggests occasional side glances away from centre.'
+  const derived = computeGazeSessionDerived(samples, durationSec)
+  const { gazeTrackingSummary: s } = derived
+  const segs = segments?.length ? segments : derived.gazeSegments
+  const reliable = s.reliableCoverage >= 0.45 && s.meanConfidence >= 0.35
+
+  const segLine =
+    segs.length > 0
+      ? (() => {
+          const parts: string[] = []
+          for (const seg of segs) {
+            const d = Math.max(0, seg.endSec - seg.startSec)
+            if (d < 0.2) continue
+            parts.push(`${segmentKindLabel(seg.kind)} (~${d.toFixed(1)}s)`)
+          }
+          return parts.length ? `Segments: ${parts.slice(0, 6).join(' · ')}${parts.length > 6 ? '…' : ''}.` : ''
+        })()
       : ''
 
-  return `Across this answer, about ${alignedPct}% of tracked moments matched “eyes on camera” (${samples.length} samples).${verticalHint}${horizontalHint}`
+  const verticalHint = (() => {
+    const meanV = samples.reduce((a, x) => a + x.avgV, 0) / samples.length
+    if (meanV > GAZE_VERTICAL_MAX + 0.04) {
+      return ' On average, gaze sat lower — common when reading the screen instead of the lens.'
+    }
+    if (meanV < GAZE_VERTICAL_MIN - 0.04) {
+      return ' Gaze was often slightly high — check you are not looking above the webcam.'
+    }
+    return ''
+  })()
+
+  if (!reliable || derived.gazeTrackingSummary.weightedPercent == null) {
+    return [
+      'Tracking quality was mixed, so treat this as directional.',
+      segLine,
+      verticalHint,
+      ' Improve lighting and keep your face centred for a clearer read next time.',
+    ]
+      .filter(Boolean)
+      .join(' ')
+  }
+
+  const p = derived.gazeTrackingSummary.weightedPercent
+  const base = `Estimated camera engagement about ${p}% of reliable tracking time.${verticalHint}`
+
+  const extras: string[] = []
+  if (s.sustainedOffCount > 0) {
+    extras.push(
+      `${s.sustainedOffCount} longer off-camera stretch${s.sustainedOffCount > 1 ? 'es' : ''} — rehearse holding the lens on key claims.`
+    )
+  } else if (s.briefGlanceCount > 5) {
+    extras.push('Several short glances — normal for thinking; aim to return to the lens quickly after each one.')
+  }
+  if (s.meanConfidence < 0.55 || s.reliableCoverage < 0.72) {
+    extras.push('Confidence was moderate — use the strip as a guide, not a precise score.')
+  }
+
+  return [base, segLine, extras.join(' ')].filter(Boolean).join(' ')
 }

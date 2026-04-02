@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
+import Link from 'next/link'
 import { Eye, EyeOff, Mic, MicOff, Square, AlertCircle, Loader2, CheckCircle2, Volume2 } from 'lucide-react'
 import clsx from 'clsx'
 import { CountdownTimer } from '@/components/CountdownTimer'
@@ -14,8 +15,10 @@ import { getInterviewerVoiceIdForSession } from '@/lib/interviewer-voice'
 import { buildLiveInterviewUtterance, questionVoiceAgent } from '@/lib/interviewer-utterance'
 import { resetInterviewerSessionIdentity } from '@/lib/interviewer-session'
 import { sessionStore } from '@/lib/session-store'
-import { fetchWithRetry } from '@/lib/api-client'
+import { fetchWithRetry, readJsonResponse } from '@/lib/api-client'
+import { useUser } from '@/hooks/useUser'
 import type { Question, AnalysisResult } from '@/lib/types'
+import { normalizeAnalysisResult } from '@/lib/format-analysis'
 
 type Phase = 'loading' | 'idle' | 'prep' | 'recording' | 'processing' | 'error'
 type ProcessingStep = 'uploading' | 'transcribing' | 'analysing' | 'done'
@@ -43,6 +46,7 @@ function speakText(
 function SessionPage() {
   const router = useRouter()
   const params = useSearchParams()
+  const { user: authUser, loading: authLoading } = useUser()
 
   const [phase, setPhase] = useState<Phase>('loading')
   const [showEyePrompt, setShowEyePrompt] = useState(false)
@@ -73,8 +77,16 @@ function SessionPage() {
   const isEyeTrackingActive = phase === 'prep' || phase === 'recording'
   const agent = question ? questionVoiceAgent(question) : null
 
-  const { modelsLoaded, loadError: eyeLoadError, isLooking, eyeContactPercent, reset, getPercent, getGazeTimeline } =
-    useEyeContact(videoRef, isEyeTrackingActive)
+  const {
+    modelsLoaded,
+    loadError: eyeLoadError,
+    liveAttentionLabel,
+    trackingQuality,
+    eyeContactPercent,
+    reset,
+    getGazeDerived,
+    getGazeTimeline,
+  } = useEyeContact(videoRef, isEyeTrackingActive, { calibrationActive: phase === 'prep' })
 
   // Preload TTS voices early so they're ready when prep phase starts
   useEffect(() => {
@@ -86,7 +98,7 @@ function SessionPage() {
     resetInterviewerSessionIdentity()
   }, [])
 
-  // ── Eye contact prompt — fires after 1s of not looking (prep + recording)
+  // ── Eye prompt: only after latched off-camera (not uncertain/drifting) — avoids nagging on weak tracking
   useEffect(() => {
     if (!isEyeTrackingActive || !modelsLoaded) {
       if (notLookingTimerRef.current) clearTimeout(notLookingTimerRef.current)
@@ -94,20 +106,23 @@ function SessionPage() {
       return
     }
 
-    if (isLooking) {
+    const shouldNudge = liveAttentionLabel === 'off_camera'
+
+    if (!shouldNudge) {
       if (notLookingTimerRef.current) clearTimeout(notLookingTimerRef.current)
       notLookingTimerRef.current = null
       setShowEyePrompt(false)
-    } else {
-      if (!notLookingTimerRef.current) {
-        notLookingTimerRef.current = setTimeout(() => setShowEyePrompt(true), 1000)
-      }
+      return
+    }
+
+    if (!notLookingTimerRef.current) {
+      notLookingTimerRef.current = setTimeout(() => setShowEyePrompt(true), 1500)
     }
 
     return () => {
       if (notLookingTimerRef.current) clearTimeout(notLookingTimerRef.current)
     }
-  }, [isLooking, isEyeTrackingActive, modelsLoaded])
+  }, [liveAttentionLabel, isEyeTrackingActive, modelsLoaded])
 
   // ── Load question ──────────────────────────────────────────────────────────
   useEffect(() => {
@@ -121,7 +136,7 @@ function SessionPage() {
         : undefined
     let q = qId ? getQuestion(qId) : getRandomQuestion(type ?? undefined, cat)
     if (!q && qId) {
-      q = getCVQuestion(qId) ?? undefined
+      q = getCVQuestion(qId, authUser?.id ?? null) ?? undefined
     }
 
     if (!q) {
@@ -132,7 +147,7 @@ function SessionPage() {
 
     setQuestion(q)
     setPhase('idle')
-  }, [params])
+  }, [params, authUser?.id])
 
   // ── Request camera ─────────────────────────────────────────────────────────
   const requestCamera = useCallback(async (): Promise<boolean> => {
@@ -167,6 +182,8 @@ function SessionPage() {
   function stopInterview() {
     const confirmed = window.confirm('Stop this interview and return to setup? Your current recording will be discarded.')
     if (!confirmed) return
+    ttsStopRef.current?.()
+    ttsStopRef.current = null
     stopTTS()
     if (durationTimerRef.current) clearInterval(durationTimerRef.current)
     if (notLookingTimerRef.current) clearTimeout(notLookingTimerRef.current)
@@ -204,6 +221,8 @@ function SessionPage() {
         mediaRecorderRef.current.stop()
       }
       if (durationTimerRef.current) clearInterval(durationTimerRef.current)
+      ttsStopRef.current?.()
+      ttsStopRef.current = null
       stopTTS()
     }
   }, [])
@@ -280,6 +299,8 @@ function SessionPage() {
     recordingStartRef.current = Date.now()
     setPhase('recording')
     setRecordingDuration(0)
+    ttsStopRef.current?.()
+    ttsStopRef.current = null
     stopTTS()
 
     durationTimerRef.current = setInterval(() => {
@@ -306,7 +327,8 @@ function SessionPage() {
     // Never send 0s — breaks WPM and analyse prompts; sub-second answers still count as 1s minimum
     const duration = Math.max(1, Math.ceil(elapsedSec))
     // Use ref-based percent to avoid stale closure
-    const finalEyeContactPercent = getPercent()
+    const gazeDerived = getGazeDerived(duration)
+    const finalEyeContactPercent = gazeDerived.eyeContactPercent
     const gazeTimeline = getGazeTimeline()
 
     setPhase('processing')
@@ -346,30 +368,60 @@ function SessionPage() {
 
     sessionStore.setVideoBlob(blob)
     const videoUrl = URL.createObjectURL(blob)
-    const responseId = Date.now().toString()
+    const responseId = typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`
 
-    // Upload to R2 in background — non-blocking, parallel with transcription
+    // Upload to R2 in background — non-blocking, parallel with transcription (requires sign-in + R2 CORS)
     let videoKey: string | undefined
-    const uploadPromise = fetch('/api/upload-video', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ responseId, contentType: blob.type }),
-    })
-      .then(async (res) => {
-        if (!res.ok) return
-        const { uploadUrl, videoKey: key } = await res.json()
+    const uploadPromise = (async () => {
+      try {
+        const res = await fetchWithRetry(
+          '/api/upload-video',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ responseId, contentType: blob.type }),
+            credentials: 'same-origin',
+          },
+          1,
+          45_000
+        )
+        // Not signed in — skip R2 quietly (401 is expected, not an error)
+        if (res.status === 401) return
+        const { uploadUrl, videoKey: key } = await readJsonResponse<{ uploadUrl: string; videoKey: string }>(res)
+        const putRes = await fetch(uploadUrl, {
+          method: 'PUT',
+          body: blob,
+          headers: { 'Content-Type': blob.type || 'video/webm' },
+        })
+        if (!putRes.ok) {
+          const hint = putRes.status === 0 ? 'network/CORS' : await putRes.text().catch(() => '')
+          console.warn(
+            '[Interview Standard] R2 upload (PUT) failed:',
+            putRes.status,
+            hint.slice(0, 300),
+            '— Add a CORS rule on the R2 bucket (PUT, your site origin, Content-Type).'
+          )
+          return
+        }
         videoKey = key
-        await fetch(uploadUrl, { method: 'PUT', body: blob, headers: { 'Content-Type': blob.type } })
-      })
-      .catch(() => {}) // silent — video upload failure never breaks the flow
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e)
+        console.warn(
+          '[Interview Standard] Cloud upload failed:',
+          msg,
+          '— Sign in for presigned URLs; set R2_* on the host; configure R2 CORS for browser PUT.'
+        )
+      }
+    })()
 
     try {
       setProcessingStep('transcribing')
       const formData = new FormData()
       formData.append('video', blob, 'recording.webm')
       const tRes = await fetchWithRetry('/api/transcribe', { method: 'POST', body: formData }, 1, 90000)
-      const tData = await tRes.json()
-      if (!tRes.ok || tData.error) throw new Error(tData.error || 'Transcription failed')
+      const tData = await readJsonResponse<{ transcript: string }>(tRes)
       const transcript: string = tData.transcript
 
       if (!transcript || !transcript.trim()) {
@@ -393,18 +445,23 @@ function SessionPage() {
         clearTimeout(longTimer)
         setProcessingStep('done')
         await uploadPromise
-        sessionStore.setResponse({
-          id: responseId,
-          question,
-          videoUrl,
-          transcript: '',
-          analysis,
-          eyeContactPercent: finalEyeContactPercent,
-          duration,
-          gazeTimeline,
-          ...(videoKey ? { videoKey } : {}),
-          createdAt: new Date().toISOString(),
-        } as Parameters<typeof sessionStore.setResponse>[0])
+        sessionStore.setResponse(
+          {
+            id: responseId,
+            question,
+            videoUrl,
+            transcript: '',
+            analysis,
+            eyeContactPercent: finalEyeContactPercent,
+            duration,
+            gazeTimeline,
+            gazeTrackingSummary: gazeDerived.gazeTrackingSummary,
+            gazeSegments: gazeDerived.gazeSegments,
+            ...(videoKey ? { videoKey } : {}),
+            createdAt: new Date().toISOString(),
+          } as Parameters<typeof sessionStore.setResponse>[0],
+          authUser?.id ?? null
+        )
         await new Promise((r) => setTimeout(r, 600))
         router.push(`/feedback?id=${responseId}`)
         return
@@ -424,11 +481,12 @@ function SessionPage() {
           interviewType: question.type,
           questionCategory: question.category,
           firm: question.firm || undefined,
+          interactionPhase: 'full',
+          interviewMemory: '',
         }),
       }, 1, 60000)
-      const aData = await aRes.json()
-      if (!aRes.ok || aData.error) throw new Error(aData.error || 'Analysis failed')
-      const analysis: AnalysisResult = aData
+      const analysisRaw = await readJsonResponse<unknown>(aRes)
+      const analysis = normalizeAnalysisResult(analysisRaw)
 
       clearTimeout(longTimer)
       setProcessingStep('done')
@@ -436,18 +494,23 @@ function SessionPage() {
       // Wait for the R2 upload (ran in parallel — usually already done by now)
       await uploadPromise
 
-      sessionStore.setResponse({
-        id: responseId,
-        question,
-        videoUrl,
-        transcript,
-        analysis,
-        eyeContactPercent: finalEyeContactPercent,
-        duration,
-        gazeTimeline,
-        ...(videoKey ? { videoKey } : {}),
-        createdAt: new Date().toISOString(),
-      } as Parameters<typeof sessionStore.setResponse>[0])
+      sessionStore.setResponse(
+        {
+          id: responseId,
+          question,
+          videoUrl,
+          transcript,
+          analysis,
+          eyeContactPercent: finalEyeContactPercent,
+          duration,
+          gazeTimeline,
+          gazeTrackingSummary: gazeDerived.gazeTrackingSummary,
+          gazeSegments: gazeDerived.gazeSegments,
+          ...(videoKey ? { videoKey } : {}),
+          createdAt: new Date().toISOString(),
+        } as Parameters<typeof sessionStore.setResponse>[0],
+        authUser?.id ?? null
+      )
 
       await new Promise((r) => setTimeout(r, 600))
       router.push(`/feedback?id=${responseId}`)
@@ -460,7 +523,7 @@ function SessionPage() {
     } finally {
       processingRef.current = false
     }
-  }, [question, getPercent, getGazeTimeline, router])
+  }, [question, getGazeDerived, getGazeTimeline, router])
 
   const handleAnswerTimerComplete = useCallback(() => {
     if (phase === 'recording') stopAndProcess()
@@ -472,15 +535,15 @@ function SessionPage() {
 
   if (phase === 'loading') {
     return (
-      <div className="flex h-[calc(100dvh-4rem)] items-center justify-center bg-[#07090f]">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      <div className="flex h-[calc(100dvh-4rem)] items-center justify-center bg-studio">
+        <Loader2 className="h-8 w-8 animate-spin text-steel-light" />
       </div>
     )
   }
 
   if (phase === 'error') {
     return (
-      <div className="flex h-[calc(100dvh-4rem)] flex-col items-center justify-center gap-6 bg-[#07090f] px-4">
+      <div className="flex h-[calc(100dvh-4rem)] flex-col items-center justify-center gap-6 bg-studio px-4">
         <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-danger/15">
           <AlertCircle className="h-8 w-8 text-danger" />
         </div>
@@ -510,9 +573,9 @@ function SessionPage() {
 
   if (phase === 'processing') {
     return (
-      <div className="flex h-[calc(100dvh-4rem)] flex-col items-center justify-center gap-6 overflow-hidden bg-[#07090f] px-4">
+      <div className="flex h-[calc(100dvh-4rem)] flex-col items-center justify-center gap-6 overflow-hidden bg-studio px-4">
         <div className="h-20 w-20 rounded-2xl bg-primary/15 flex items-center justify-center">
-          <Loader2 className="h-10 w-10 animate-spin text-primary" />
+          <Loader2 className="h-10 w-10 animate-spin text-steel-light" />
         </div>
         <div className="text-center">
           <h2 className="mb-8 text-2xl font-black text-white">Analysing your answer…</h2>
@@ -531,6 +594,11 @@ function SessionPage() {
               />
             ))}
           </div>
+          {processingLong && (
+            <p className="mt-4 max-w-xs text-center text-xs text-slate-400 animate-fade-in">
+              This is taking longer than usual. The AI is still processing your answer...
+            </p>
+          )}
         </div>
       </div>
     )
@@ -538,9 +606,18 @@ function SessionPage() {
 
   // ── Main: Zoom-call layout ─────────────────────────────────────────────────
   return (
-    <div className="flex h-[calc(100dvh-4rem)] max-h-[calc(100dvh-4rem)] flex-col overflow-hidden bg-[#07090f]">
+    <div className="flex h-[calc(100dvh-4rem)] max-h-[calc(100dvh-4rem)] flex-col overflow-hidden bg-studio">
+      {!authLoading && !authUser && (
+        <div className="shrink-0 border-b border-white/10 bg-studio-elevated/90 px-3 py-2 text-center text-[11px] leading-snug text-slate-300 sm:text-xs">
+          <span className="font-semibold text-steel-light">Cloud video backup</span> uses Cloudflare R2 after you sign in.
+          Without an account, analysis still runs, but nothing is stored in your bucket.{' '}
+          <Link href="/auth/login" className="font-semibold text-steel-light underline underline-offset-2 hover:text-white">
+            Sign in
+          </Link>
+        </div>
+      )}
       {/* Top bar */}
-      <div className="flex shrink-0 items-center justify-between border-b border-white/10 bg-[#0b0f18]/70 px-3 py-2 backdrop-blur-sm sm:px-6 sm:py-2.5">
+      <div className="flex shrink-0 items-center justify-between border-b border-white/10 bg-studio-elevated/70 px-3 py-2 backdrop-blur-sm sm:px-6 sm:py-2.5">
         <div className="flex items-center gap-3">
           <span className="text-xs font-semibold text-slate-400">Live interview</span>
           {voiceWarning && (
@@ -588,8 +665,8 @@ function SessionPage() {
             <div className="absolute bottom-0 left-0 right-0 max-h-[45%] overflow-y-auto bg-gradient-to-t from-black/95 via-black/70 to-transparent p-3 sm:p-4">
               {aiSpeaking && (
                 <div className="mb-1.5 flex items-center gap-1.5">
-                  <Volume2 className="h-3.5 w-3.5 text-primary-light animate-pulse" />
-                  <span className="text-xs font-medium text-primary-light">Speaking…</span>
+                  <Volume2 className="h-3.5 w-3.5 text-steel-light animate-pulse" />
+                  <span className="text-xs font-medium text-steel-light">Speaking…</span>
                 </div>
               )}
               <p className="text-sm font-medium leading-snug text-white line-clamp-4 sm:line-clamp-3">
@@ -599,7 +676,7 @@ function SessionPage() {
                 <ul className="mt-2 space-y-0.5">
                   {question.tips.map((t) => (
                     <li key={t} className="flex gap-1.5 text-xs text-slate-300">
-                      <span className="flex-shrink-0 text-primary-light">—</span>
+                      <span className="flex-shrink-0 text-steel-light">—</span>
                       {t}
                     </li>
                   ))}
@@ -632,7 +709,7 @@ function SessionPage() {
           {/* Camera not ready */}
           {!cameraReady && (
             <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900">
-              <Loader2 className="mb-3 h-8 w-8 animate-spin text-primary" />
+              <Loader2 className="mb-3 h-8 w-8 animate-spin text-steel-light" />
               <p className="text-sm text-slate-400">Requesting camera…</p>
             </div>
           )}
@@ -661,12 +738,24 @@ function SessionPage() {
 
           {/* Eye contact badge — live during prep + recording (score uses recording only after reset) */}
           {(phase === 'prep' || phase === 'recording') && modelsLoaded && (
-            <div className={clsx(
-              'absolute top-3 right-3 flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold backdrop-blur-sm',
-              isLooking ? 'bg-success/80 text-white' : 'bg-warning/90 text-black'
-            )}>
+            <div
+              className={clsx(
+                'absolute top-3 right-3 flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold backdrop-blur-sm',
+                liveAttentionLabel === 'on_camera' && 'bg-steel/85 text-white',
+                liveAttentionLabel === 'off_camera' && 'bg-warning/90 text-foreground',
+                liveAttentionLabel === 'drifting' && 'border border-white/20 bg-white/15 text-slate-100',
+                liveAttentionLabel === 'uncertain' && 'border border-white/15 bg-black/50 text-slate-400'
+              )}
+              title={
+                trackingQuality === 'weak'
+                  ? 'Tracking is shaky — score is approximate'
+                  : trackingQuality === 'moderate'
+                    ? 'Moderate tracking quality'
+                    : 'Strong face lock'
+              }
+            >
               <Eye className="h-3 w-3" />
-              {eyeContactPercent}%
+              {liveAttentionLabel === 'uncertain' && trackingQuality !== 'unavailable' ? '—' : `${eyeContactPercent}%`}
             </div>
           )}
 
@@ -689,7 +778,7 @@ function SessionPage() {
                 className={clsx(
                   'rounded-2xl px-10 py-3 text-base font-bold transition sm:px-14 sm:py-4 sm:text-lg',
                   cameraReady
-                    ? 'bg-gradient-to-r from-primary to-primary-light text-white hover:opacity-90 shadow-lg shadow-primary/30'
+                    ? 'bg-gradient-to-r from-steel to-primary-light text-white hover:opacity-90 shadow-lg shadow-steel/25'
                     : 'cursor-wait bg-surface text-slate-500'
                 )}
               >
@@ -763,8 +852,12 @@ function SessionPage() {
               'flex items-center gap-2 rounded-xl border px-4 py-2 text-sm transition',
               !modelsLoaded
                 ? 'border-white/5 text-slate-500'
-                : isLooking
-                ? 'border-white/10 bg-transparent text-slate-500'
+                : liveAttentionLabel === 'on_camera'
+                ? 'border-white/10 bg-transparent text-slate-400'
+                : liveAttentionLabel === 'uncertain'
+                ? 'border-white/10 bg-white/5 text-slate-500'
+                : liveAttentionLabel === 'drifting'
+                ? 'border-white/15 bg-white/5 text-slate-400'
                 : 'border-warning/30 bg-warning/10 text-warning'
             )}>
               {!modelsLoaded ? (
@@ -776,11 +869,21 @@ function SessionPage() {
                 </>
               ) : (
                 <>
-                  {isLooking
-                    ? <span className="h-2 w-2 rounded-full bg-success" />
-                    : <Eye className="h-4 w-4" />}
+                  {liveAttentionLabel === 'on_camera' ? (
+                    <span className="h-2 w-2 rounded-full bg-steel" />
+                  ) : liveAttentionLabel === 'uncertain' ? (
+                    <span className="h-2 w-2 rounded-full bg-slate-500/80" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
                   <span className="text-xs">
-                    {isLooking ? `${eyeContactPercent}%` : 'Eyes on camera lens'}
+                    {liveAttentionLabel === 'on_camera'
+                      ? `${eyeContactPercent}% · On lens`
+                      : liveAttentionLabel === 'uncertain'
+                        ? 'Finding your face…'
+                        : liveAttentionLabel === 'drifting'
+                          ? 'Settling…'
+                          : 'Eyes on camera lens'}
                   </span>
                 </>
               )}
@@ -797,8 +900,8 @@ export default function SessionPageWrapper() {
   return (
     <Suspense
       fallback={
-        <div className="flex h-[calc(100dvh-4rem)] items-center justify-center bg-[#07090f]">
-          <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        <div className="flex h-[calc(100dvh-4rem)] items-center justify-center bg-studio">
+          <Loader2 className="h-8 w-8 animate-spin text-steel-light" />
         </div>
       }
     >
@@ -823,8 +926,8 @@ function ProcessingRow({ label, state }: { label: string; state: 'pending' | 'ac
     <div
       className={clsx(
         'flex items-center gap-3 rounded-xl px-4 py-3 text-sm transition',
-        state === 'active' && 'bg-primary/15 text-primary-light',
-        state === 'done' && 'text-success',
+        state === 'active' && 'bg-steel/15 text-steel-light',
+        state === 'done' && 'text-steel',
         state === 'pending' && 'text-slate-500'
       )}
     >

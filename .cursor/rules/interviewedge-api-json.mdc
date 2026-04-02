@@ -1,0 +1,22 @@
+---
+description: Safe JSON parsing for Next.js API responses (avoid "Unexpected token" on 5xx)
+globs: app/**/*.tsx,lib/api-client.ts,app/api/**/*.ts
+alwaysApply: false
+---
+
+# API responses: never assume JSON on errors
+
+Gateways (Netlify, etc.) often return **plain text** `Internal Server Error` on 5xx. `await res.json()` then throws `Unexpected token 'I'`.
+
+## Do
+
+- Use **`readJsonResponse<T>(res)`** from `@/lib/api-client` for browser `fetch` to `/api/transcribe`, `/api/analyze`, `/api/upload-video` (success bodies), and any route that may fail with HTML/plain text.
+- On failure, surface **`{ error }`** from JSON when present; `readJsonResponse` already throws a readable `Error`.
+
+## Don’t
+
+- Raw `await res.json()` after `fetch` to app API routes without the safe path above (especially transcribe/analyze).
+
+## Server routes
+
+- Return **`Response.json({ error: string, code?: string }, { status })`** for errors so clients can parse consistently.

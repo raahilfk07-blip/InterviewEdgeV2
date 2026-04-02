@@ -1,4 +1,5 @@
 import { AGENTS, getAgent, type Agent } from '@/lib/agents'
+import { getInterviewerVoice } from '@/lib/agent-interviewer-voice'
 import type { Question } from '@/lib/types'
 import { hashToIndex } from '@/lib/hash'
 import { pickAgentCategoryCoda, pickAgentOpening } from '@/lib/interviewer-agent-voice'
@@ -13,7 +14,9 @@ export function questionVoiceAgent(question: Question): Agent {
   const base = getAgent(question.type, question.category)
   if (question.type === 'Consulting' && question.category === 'Technical') {
     const caseAgent = AGENTS.find((a) => a.id === 'consulting_case')
-    if (caseAgent && CASE_VOICE_HINT.test(question.text)) return caseAgent
+    if (caseAgent && CASE_VOICE_HINT.test(question.text)) {
+      return { ...caseAgent, interviewerVoice: getInterviewerVoice(caseAgent.id) }
+    }
   }
   return base
 }
@@ -22,16 +25,16 @@ function firmPrefix(firm: string | undefined, seed: string): string {
   if (!firm) return ''
   if (hashToIndex(`${seed}:firm`, 4) === 0) return ''
   const lines = [
-    `So we are talking ${firm} —`,
-    `For ${firm} specifically —`,
-    `A ${firm}-shaped question —`,
+    `Let’s treat this as a ${firm} interview —`,
+    `For ${firm} specifically,`,
+    `Imagine you are in the ${firm} office —`,
   ]
   return `${lines[hashToIndex(seed + firm, lines.length)]} `
 }
 
 /** Optional rhythm bridge so segue + question do not run together awkwardly. */
 function softBridge(seed: string): string {
-  const bridges = ['', '', 'So — ', 'Here is the ask — ', 'On that note — ']
+  const bridges = ['', '', 'So, ', 'Next up, ', 'On that note, ']
   return bridges[hashToIndex(`${seed}:bridge`, bridges.length)]
 }
 
@@ -66,4 +69,21 @@ export function buildMockInterviewUtterance(
   const segueClause = segue ? `${segue} ` : ''
   const bridge = segue ? softBridge(seed) : ''
   return `${opener} ${segueClause}${bridge}${prefix}${question.text} ${tail}`
+}
+
+/** Short live follow-up — no long intro; sounds like a real interviewer */
+export function buildFollowUpUtterance(question: Question, agent: Agent, followUpQuestion: string): string {
+  const seed = `${question.id}:fu:${followUpQuestion.slice(0, 40)}`
+  const iv = getInterviewerVoice(agent.id)
+  const probes = [
+    'Quick follow-up.',
+    'One more thing.',
+    'Hang on.',
+    '',
+    ...iv.challengeHints.slice(0, 2),
+  ]
+  const head = probes[hashToIndex(seed, probes.length)]
+  const prefix = firmPrefix(question.firm, `${seed}:firm`)
+  const q = followUpQuestion.trim()
+  return [head, prefix, q].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim()
 }

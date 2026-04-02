@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import { Plus_Jakarta_Sans, Outfit } from 'next/font/google'
 import './globals.css'
 import { Navbar } from '@/components/Navbar'
+import { BRAND_NAME, BRAND_TAGLINE } from '@/lib/brand'
 
 const bodyFont = Plus_Jakarta_Sans({
   subsets: ['latin'],
@@ -17,10 +18,24 @@ const headingFont = Outfit({
 })
 
 export const metadata: Metadata = {
-  title: 'InterviewEdge — AI Finance Interview Simulator',
-  description:
-    'HireVue-style video interview practice with AI feedback on content, structure, delivery and eye contact. Built for IB, PE, AM, and HF recruiting.',
+  title: `${BRAND_NAME} - AI Mock Interview Coaching`,
+  description: BRAND_TAGLINE,
   keywords: 'finance interview, IB interview prep, investment banking, HireVue practice, LBO, DCF',
+  applicationName: BRAND_NAME,
+  icons: {
+    icon: [
+      { url: '/favicon.png', type: 'image/png' },
+      { url: '/icon.png', type: 'image/png', sizes: '280x280' },
+    ],
+    shortcut: '/favicon.png',
+    apple: [{ url: '/apple-touch-icon.png', type: 'image/png', sizes: '280x280' }],
+  },
+  openGraph: {
+    title: BRAND_NAME,
+    description: BRAND_TAGLINE,
+    siteName: BRAND_NAME,
+    type: 'website',
+  },
 }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

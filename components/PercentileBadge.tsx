@@ -7,11 +7,11 @@ interface Props {
 }
 
 const TIER_STYLES: Record<PercentileResult['tier'], string> = {
-  exceptional: 'bg-tertiary text-foreground border-2 border-foreground shadow-pop-active font-bold',
-  strong: 'bg-quaternary text-foreground border-2 border-foreground shadow-pop-active font-bold',
-  above_average: 'bg-accent text-white border-2 border-foreground shadow-pop-active font-bold',
-  average: 'bg-muted text-foreground border-2 border-border font-bold',
-  below_average: 'bg-muted text-muted-fg border-2 border-border font-medium',
+  exceptional: 'bg-foreground text-accent-fg border border-foreground/30 shadow-sm font-semibold',
+  strong: 'bg-steel text-accent-fg border border-foreground/25 shadow-sm font-semibold',
+  above_average: 'bg-steel-light/90 text-foreground border border-border font-semibold',
+  average: 'bg-muted text-foreground border border-border font-medium',
+  below_average: 'bg-muted text-muted-fg border border-border font-medium',
 }
 
 export function PercentileBadge({ result, size = 'md' }: Props) {

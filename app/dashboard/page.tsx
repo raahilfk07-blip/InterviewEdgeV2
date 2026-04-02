@@ -9,16 +9,18 @@ import {
   computeStats,
   clearHistory,
   dedupeProgressById,
+  progressEntryFromSupabaseResponse,
   type ProgressEntry,
   type Stats,
 } from '@/lib/progress-store'
 import { analyseWeakSpots } from '@/lib/weak-spot-engine'
+import { memo, callout } from '@/lib/content-emphasis'
 import { StreakBanner } from '@/components/StreakBanner'
 import { AppPageShell } from '@/components/AppPageShell'
 import { useUser } from '@/hooks/useUser'
 import { createClient } from '@/lib/supabase/client'
 
-function LineChart({ data, color = '#8b5cf6' }: { data: number[]; color?: string }) {
+function LineChart({ data, color = '#5B7A9C' }: { data: number[]; color?: string }) {
   if (data.length < 2) {
     return (
       <div className="flex h-full items-center justify-center text-xs text-muted-fg">
@@ -61,7 +63,7 @@ function StatCard({
   value,
   sub,
   icon: Icon,
-  color = 'text-accent',
+  color = 'text-steel',
 }: {
   label: string
   value: string | number
@@ -71,7 +73,7 @@ function StatCard({
 }) {
   return (
     <div className="rounded-2xl border-2 border-foreground bg-card p-5 shadow-pop">
-      <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10">
+      <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-steel/10">
         <Icon className={clsx('h-4 w-4', color)} />
       </div>
       <div className="font-heading text-xl font-extrabold text-foreground">{value}</div>
@@ -83,7 +85,7 @@ function StatCard({
 
 function ScoreBar({ label, value, max = 10 }: { label: string; value: number; max?: number }) {
   const pct = (value / max) * 100
-  const color = value >= 7 ? 'bg-success' : value >= 5 ? 'bg-warning' : 'bg-danger'
+  const color = value >= 7 ? 'bg-steel' : value >= 5 ? 'bg-warning' : 'bg-danger'
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between text-sm">
@@ -99,7 +101,7 @@ function ScoreBar({ label, value, max = 10 }: { label: string; value: number; ma
 
 function HistoryRow({ entry }: { entry: ProgressEntry }) {
   const scoreColor =
-    entry.overallScore >= 7 ? 'text-success' : entry.overallScore >= 5 ? 'text-warning' : 'text-danger'
+    entry.overallScore >= 7 ? 'text-steel' : entry.overallScore >= 5 ? 'text-warning' : 'text-danger'
   return (
     <Link
       href={`/feedback?id=${entry.id}`}
@@ -121,7 +123,7 @@ function HistoryRow({ entry }: { entry: ProgressEntry }) {
         </p>
       </div>
       <div className="hidden flex-shrink-0 items-center gap-3 text-xs text-muted-fg sm:flex">
-        <span className="flex items-center gap-1">
+        <span className="flex items-center gap-1" title="Camera engagement estimate (directional)">
           <Eye className="h-3 w-3" />
           {entry.eyeContactPercent}%
         </span>
@@ -138,52 +140,52 @@ export default function DashboardPage() {
   const [showAll, setShowAll] = useState(false)
   const [weakSpot, setWeakSpot] = useState<ReturnType<typeof analyseWeakSpots>>(null)
   const [dbLoading, setDbLoading] = useState(false)
+  const [historyError, setHistoryError] = useState<string | null>(null)
   const { user, loading: userLoading } = useUser()
 
   useEffect(() => {
     async function loadHistory() {
+      setHistoryError(null)
       if (user) {
         setDbLoading(true)
         try {
           const supabase = createClient()
-          const { data } = await supabase
+          const { data, error } = await supabase
             .from('responses')
             .select('*')
             .eq('user_id', user.id)
             .order('created_at', { ascending: false })
             .limit(200)
 
+          if (error) throw error
+
           if (data && data.length > 0) {
-            const entries: ProgressEntry[] = data.map((row) => ({
-              id: row.id,
-              questionId: row.question_id,
-              questionText: row.question_text,
-              interviewType: row.question_type,
-              category: row.question_category,
-              overallScore: parseFloat(row.overall_score),
-              contentScore: row.content_score,
-              structureScore: row.structure_score,
-              communicationScore: row.communication_score,
-              eyeContactPercent: row.eye_contact_percent,
-              fillerCount: row.filler_count,
-              wpm: row.words_per_minute,
-              duration: row.duration,
-              isMock: row.is_mock,
-              createdAt: row.created_at,
-            }))
-            setHistory(dedupeProgressById(entries))
+            const entries: ProgressEntry[] = dedupeProgressById(data.map(progressEntryFromSupabaseResponse))
+            setHistory(entries)
             setStats(computeStats(entries))
             if (entries.length >= 2) setWeakSpot(analyseWeakSpots(entries))
             setDbLoading(false)
             return
           }
-        } catch {
-          // Fall through to localStorage
+
+          // Signed in but no cloud rows — show empty (do not merge another user’s or guest device history).
+          setHistory([])
+          setStats(null)
+          setWeakSpot(null)
+          setDbLoading(false)
+          return
+        } catch (e) {
+          console.error(e)
+          setHistoryError('Could not load your account history. Try refreshing.')
+          setHistory([])
+          setStats(null)
+          setWeakSpot(null)
+          setDbLoading(false)
+          return
         }
-        setDbLoading(false)
       }
 
-      const h = getHistory()
+      const h = getHistory(null)
       setHistory(h)
       setStats(computeStats(h))
       if (h.length >= 2) setWeakSpot(analyseWeakSpots(h))
@@ -192,11 +194,20 @@ export default function DashboardPage() {
     if (!userLoading) loadHistory()
   }, [user, userLoading])
 
-  function handleClear() {
+  async function handleClear() {
     if (!confirm('Clear all your practice history? This cannot be undone.')) return
-    clearHistory()
+    if (user) {
+      const supabase = createClient()
+      const { error } = await supabase.from('responses').delete().eq('user_id', user.id)
+      if (error) {
+        alert('Could not clear cloud history. Try again.')
+        return
+      }
+    }
+    clearHistory(user?.id ?? null)
     setHistory([])
     setStats(null)
+    setWeakSpot(null)
   }
 
   if (userLoading || (dbLoading && history.length === 0)) {
@@ -217,7 +228,7 @@ export default function DashboardPage() {
         <p className="mb-8 max-w-md text-slate-700">Complete your first interview to see scores, trends, and streaks here.</p>
         <Link
           href="/interview"
-          className="btn-pop inline-flex items-center gap-2 rounded-full border-2 border-foreground bg-accent px-6 py-3 font-heading font-bold text-white shadow-pop"
+          className="btn-pop inline-flex items-center gap-2 rounded-full border-2 border-foreground bg-accent px-6 py-3 font-heading font-bold text-accent-fg shadow-pop"
         >
           Start practising <ArrowRight className="h-4 w-4" />
         </Link>
@@ -233,14 +244,18 @@ export default function DashboardPage() {
         <div>
           <h1 className="font-heading text-3xl font-extrabold text-foreground">Your progress</h1>
           <p className="mt-1 text-slate-700">
-            {history.length} session{history.length !== 1 ? 's' : ''} recorded
-            {dbLoading && ' · Syncing…'}
+            {history.length} session{history.length !== 1 ? 's' : ''}{' '}
+            {user ? 'in your account' : 'on this device'}
+            {dbLoading && ' · Loading…'}
           </p>
+          {historyError && (
+            <p className="mt-2 text-sm text-warning">{historyError}</p>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <Link
             href="/interview"
-            className="btn-pop inline-flex items-center gap-2 rounded-full border-2 border-foreground bg-accent px-4 py-2.5 text-sm font-heading font-bold text-white shadow-pop"
+            className="btn-pop inline-flex items-center gap-2 rounded-full border-2 border-foreground bg-accent px-4 py-2.5 text-sm font-heading font-bold text-accent-fg shadow-pop"
           >
             Practise <ArrowRight className="h-4 w-4" />
           </Link>
@@ -250,7 +265,7 @@ export default function DashboardPage() {
               onClick={handleClear}
               className="rounded-full border-2 border-foreground/30 px-4 py-2.5 text-sm font-semibold text-muted-fg hover:border-foreground hover:text-foreground"
             >
-              Clear local history
+              {user ? 'Clear account history' : 'Clear device history'}
             </button>
           )}
         </div>
@@ -266,15 +281,15 @@ export default function DashboardPage() {
               value={stats.avgOverall}
               sub={`Best: ${stats.bestScore}`}
               icon={Trophy}
-              color="text-amber-600"
+              color="text-steel"
             />
             <StatCard label="Sessions" value={stats.totalSessions} icon={Target} color="text-accent" />
             <StatCard
-              label="Eye contact"
+              label="Camera (est.)"
               value={`${stats.avgEyeContact}%`}
-              sub="avg"
+              sub="avg · directional"
               icon={Eye}
-              color="text-success"
+              color="text-steel-light"
             />
             <StatCard
               label="Filler words"
@@ -302,7 +317,7 @@ export default function DashboardPage() {
 
             <div className="rounded-2xl border-2 border-foreground bg-card p-5 shadow-pop">
               <h2 className="mb-4 flex items-center gap-2 font-heading text-sm font-bold text-foreground">
-                <Zap className="h-4 w-4 text-amber-600" />
+                <Zap className="h-4 w-4 text-steel" />
                 Average scores
               </h2>
               <div className="flex flex-col gap-3">
@@ -314,20 +329,23 @@ export default function DashboardPage() {
           </div>
 
           {weakSpot ? (
-            <div className="mb-6 flex flex-col gap-3 rounded-2xl border-2 border-warning/40 bg-warning/10 p-5 sm:flex-row sm:items-start">
-              <AlertTriangle className="mt-0.5 h-5 w-5 flex-shrink-0 text-amber-700" />
-              <div className="flex-1">
-                <p className="font-heading font-bold text-amber-900">
-                  Weak spot: {weakSpot.weakestDimension.charAt(0).toUpperCase() + weakSpot.weakestDimension.slice(1)}
+            <div className={clsx('mb-6 flex flex-col gap-4 sm:flex-row sm:items-start', callout.caution)}>
+              <AlertTriangle className="mt-0.5 h-5 w-5 flex-shrink-0 text-warning" aria-hidden />
+              <div className="min-w-0 flex-1">
+                <p className="font-heading text-sm font-bold uppercase tracking-wide text-foreground">
+                  Weak spot:{' '}
+                  {weakSpot.weakestDimension.charAt(0).toUpperCase() + weakSpot.weakestDimension.slice(1)}
                 </p>
-                <p className="mt-0.5 text-sm text-slate-800">{weakSpot.specificWeaknesses[0]}</p>
-                <p className="mt-1 text-xs text-slate-600">
-                  {weakSpot.recommendedPlan.title} — {weakSpot.recommendedPlan.estimatedTime}
+                <p className={`mt-2 ${memo.body} text-foreground`}>{weakSpot.specificWeaknesses[0]}</p>
+                <p className={`mt-2 ${memo.bodySecondary}`}>
+                  <span className="font-medium text-foreground">{weakSpot.recommendedPlan.title}</span>
+                  {' · '}
+                  {weakSpot.recommendedPlan.estimatedTime}
                 </p>
               </div>
               <Link
                 href="/drill"
-                className="flex-shrink-0 rounded-full border-2 border-foreground bg-card px-4 py-2 text-sm font-bold text-foreground shadow-pop hover:bg-muted"
+                className="flex-shrink-0 self-start rounded-full border-2 border-foreground bg-card px-4 py-2 text-sm font-bold text-foreground shadow-pop hover:bg-muted"
               >
                 Start drill
               </Link>
@@ -341,7 +359,7 @@ export default function DashboardPage() {
               </div>
               <Link
                 href="/interview"
-                className="flex-shrink-0 rounded-full border-2 border-foreground bg-accent px-4 py-2 text-sm font-bold text-white shadow-pop"
+                className="flex-shrink-0 rounded-full border-2 border-foreground bg-accent px-4 py-2 text-sm font-bold text-accent-fg shadow-pop"
               >
                 Practise
               </Link>

@@ -1,25 +1,27 @@
 'use client'
 
-import { useState, useEffect, Suspense } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useState, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Loader2, AlertCircle } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { startOAuthSignIn } from '@/lib/auth/oauth'
+import { mapOAuthErrorMessage } from '@/lib/auth/oauth-errors'
+import { BrandLogo } from '@/components/BrandLogo'
 
 function LoginForm() {
   const router = useRouter()
-  const searchParams = useSearchParams()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
   const [oauthLoading, setOauthLoading] = useState<'google' | 'azure' | null>(null)
   const [error, setError] = useState('')
 
+  // Read ?error= from URL without useSearchParams — avoids Suspense blocking first paint.
   useEffect(() => {
-    const q = searchParams.get('error')
+    const q = new URLSearchParams(window.location.search).get('error')
     if (q) setError(decodeURIComponent(q))
-  }, [searchParams])
+  }, [])
 
   async function handleEmailLogin(e: React.FormEvent) {
     e.preventDefault()
@@ -46,7 +48,7 @@ function LoginForm() {
     const { error } = await startOAuthSignIn(supabase, provider, { next: '/dashboard' })
 
     if (error) {
-      setError(error.message)
+      setError(mapOAuthErrorMessage(error.message))
       setOauthLoading(null)
     }
   }
@@ -58,11 +60,11 @@ function LoginForm() {
       <div className="w-full max-w-sm">
         <div className="mx-auto rounded-xl border-2 border-foreground bg-card p-8 shadow-pop">
           <div className="mb-8 text-center">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full border-2 border-foreground bg-accent shadow-pop">
-              <span className="text-lg font-black text-white">AI</span>
+            <div className="mb-4 flex justify-center">
+              <BrandLogo />
             </div>
             <h1 className="font-heading text-2xl font-extrabold text-foreground">Sign in</h1>
-            <p className="mt-1 text-sm text-muted-fg">Your progress is tied to your account</p>
+            <p className="mt-1 text-sm text-muted-fg">Secure access to your Interview Standard progress</p>
           </div>
 
           {error && (
@@ -143,7 +145,7 @@ function LoginForm() {
                 required
                 autoComplete="email"
                 placeholder="you@school.edu"
-                className="w-full rounded-lg border-2 border-border bg-card px-4 py-2.5 text-sm text-foreground placeholder:text-muted-fg/60 outline-none focus:border-accent focus:shadow-pop-accent"
+                className="w-full rounded-lg border-2 border-border bg-card px-4 py-2.5 text-sm text-foreground placeholder:text-muted-fg/60 outline-none focus:border-steel focus:shadow-pop-steel"
               />
             </div>
             <div>
@@ -157,13 +159,13 @@ function LoginForm() {
                 required
                 autoComplete="current-password"
                 placeholder="••••••••"
-                className="w-full rounded-lg border-2 border-border bg-card px-4 py-2.5 text-sm text-foreground placeholder:text-muted-fg/60 outline-none focus:border-accent focus:shadow-pop-accent"
+                className="w-full rounded-lg border-2 border-border bg-card px-4 py-2.5 text-sm text-foreground placeholder:text-muted-fg/60 outline-none focus:border-steel focus:shadow-pop-steel"
               />
             </div>
             <button
               type="submit"
               disabled={loading || oauthBusy}
-              className="btn-pop mt-1 flex items-center justify-center gap-2 rounded-full border-2 border-foreground bg-accent py-2.5 font-heading text-sm font-bold text-white shadow-pop transition hover:bg-accent/80 disabled:opacity-50"
+              className="btn-pop mt-1 flex items-center justify-center gap-2 rounded-full border-2 border-foreground bg-accent py-2.5 font-heading text-sm font-bold text-accent-fg shadow-pop transition hover:bg-accent/80 disabled:opacity-50"
             >
               {loading && <Loader2 className="h-4 w-4 animate-spin" />}
               Sign in
@@ -183,13 +185,5 @@ function LoginForm() {
 }
 
 export default function LoginPage() {
-  return (
-    <Suspense fallback={
-      <div className="flex min-h-[calc(100dvh-4rem)] items-center justify-center bg-background">
-        <Loader2 className="h-8 w-8 animate-spin text-accent" />
-      </div>
-    }>
-      <LoginForm />
-    </Suspense>
-  )
+  return <LoginForm />
 }

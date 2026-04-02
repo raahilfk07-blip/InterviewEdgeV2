@@ -1,11 +1,15 @@
 import { NextRequest } from 'next/server'
 import { createServerSupabase } from '@/lib/supabase/server'
+import { requireSupabasePublicEnv } from '@/lib/server-env'
 
 export async function POST(req: NextRequest) {
   try {
+    const envErr = requireSupabasePublicEnv()
+    if (envErr) return envErr
+
     const supabase = await createServerSupabase()
     const { data: { user } } = await supabase.auth.getUser()
-    if (!user) return Response.json({ synced: false })
+    if (!user) return Response.json({ error: 'Not authenticated', code: 'NOT_AUTHENTICATED' }, { status: 401 })
 
     const today = new Date().toISOString().split('T')[0]
 

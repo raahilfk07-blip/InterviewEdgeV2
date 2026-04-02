@@ -8,10 +8,17 @@ import {
 } from 'lucide-react'
 import clsx from 'clsx'
 import { getCV, type CVData } from '@/lib/cv-store'
-import { saveCVQuestions, clearCVQuestions } from '@/lib/cv-questions-store'
-import type { Question, InterviewType, QuestionCategory, Difficulty } from '@/lib/types'
+import { saveCVQuestions, clearCVQuestions, saveCVMockQueue } from '@/lib/cv-questions-store'
+import type {
+  Question,
+  InterviewType,
+  QuestionCategory,
+  Difficulty,
+  CVQuestionTaxonomy,
+} from '@/lib/types'
 import { AppPageShell } from '@/components/AppPageShell'
-import { fetchWithRetry } from '@/lib/api-client'
+import { fetchWithRetry, readJsonResponse } from '@/lib/api-client'
+import { useUser } from '@/hooks/useUser'
 
 type PageState = 'setup' | 'loading' | 'ready' | 'error'
 
@@ -28,6 +35,10 @@ interface RawCVQuestion {
   segue?: string | null
   prepTime: number
   answerTime: number
+  cvProbeKind?: string
+  whyAsked?: string | null
+  targetLabel?: string | null
+  roundStyle?: string | null
 }
 
 const INTERVIEW_TYPES: { value: InterviewType; label: string; description: string; abbr?: string }[] = [
@@ -39,22 +50,42 @@ const INTERVIEW_TYPES: { value: InterviewType; label: string; description: strin
 ]
 
 const CATEGORY_COLORS: Record<string, string> = {
-  Technical: 'text-accent bg-accent/10 border-accent/30',
-  Behavioural: 'text-emerald-800 bg-success/15 border-success/30',
-  Fit: 'text-amber-800 bg-amber-100 border-amber-300',
-  Commercial: 'text-sky-800 bg-sky-100 border-sky-300',
+  Technical: 'text-foreground bg-muted border-border',
+  Behavioural: 'text-steel bg-steel/10 border-steel/25',
+  Fit: 'text-muted-fg bg-surface border-border',
+  Commercial: 'text-primary-light bg-primary/8 border-primary/15',
 }
 
 const DIFFICULTY_COLORS: Record<string, string> = {
-  Easy: 'text-success',
-  Medium: 'text-amber-600',
+  Easy: 'text-steel',
+  Medium: 'text-warning',
   Hard: 'text-danger',
 }
+
+const TAXONOMY_LABELS: Record<CVQuestionTaxonomy, string> = {
+  experience_deep_dive: 'Experience deep-dive',
+  ownership_contribution: 'Ownership / contribution',
+  credibility_challenge: 'Credibility / challenge',
+  quantified_impact: 'Quantified impact',
+  commercial_judgement: 'Commercial judgement',
+  technical_project_depth: 'Technical / project depth',
+  motivation_narrative: 'Motivation / narrative',
+  cv_inconsistency: 'Sceptical follow-up',
+  strongest_bullet_stress: 'Strongest line — stress test',
+}
+
+const TAXONOMY_KEYS = new Set(Object.keys(TAXONOMY_LABELS))
 
 function mapToQuestion(q: RawCVQuestion, type: InterviewType): Question {
   const tips: string[] = []
   if (q.followUp) tips.push(`Possible follow-up: ${q.followUp}`)
   if (q.segue) tips.push(`Interviewer note: ${q.segue}`)
+  const kind =
+    q.cvProbeKind && TAXONOMY_KEYS.has(q.cvProbeKind)
+      ? (q.cvProbeKind as CVQuestionTaxonomy)
+      : undefined
+  const roundStyle =
+    q.roundStyle === 'first' || q.roundStyle === 'final' ? q.roundStyle : null
   return {
     id: q.id,
     type,
@@ -70,17 +101,16 @@ function mapToQuestion(q: RawCVQuestion, type: InterviewType): Question {
     targetProjectId: q.targetProjectId ?? null,
     targetCompany: q.targetCompany,
     interviewerSegue: q.segue ?? null,
+    cvProbeKind: kind,
+    whyAsked: q.whyAsked ?? null,
+    targetLabel: q.targetLabel ?? null,
+    roundStyle,
   }
-}
-
-function saveCVMockQueue(ids: string[]): void {
-  try {
-    sessionStorage.setItem('cv_mock_queue', JSON.stringify(ids))
-  } catch {}
 }
 
 export default function CVPracticePage() {
   const router = useRouter()
+  const { user, loading: userLoading } = useUser()
   const [cvData, setCVData] = useState<CVData | null>(null)
   const [state, setState] = useState<PageState>('setup')
   const [selectedType, setSelectedType] = useState<InterviewType | null>(null)
@@ -88,37 +118,34 @@ export default function CVPracticePage() {
   const [errorMsg, setErrorMsg] = useState('')
 
   useEffect(() => {
-    const cv = getCV()
+    if (userLoading) return
+    const cv = getCV(user?.id ?? null)
     if (!cv) {
       router.replace('/cv')
       return
     }
     setCVData(cv)
-  }, [router])
+  }, [router, user?.id, userLoading])
 
   async function generateQuestions() {
     if (!selectedType || !cvData) return
     setState('loading')
-    clearCVQuestions()
+    clearCVQuestions(user?.id ?? null)
     try {
       const res = await fetchWithRetry(
         '/api/generate-cv-questions',
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ cvData, interviewType: selectedType, count: 6 }),
+          body: JSON.stringify({ cvData, interviewType: selectedType, count: 8 }),
         },
         2,
         120_000
       )
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({ error: 'Failed to generate questions' }))
-        throw new Error(body.error || 'Failed to generate questions')
-      }
-      const { questions: raw } = await res.json()
+      const { questions: raw } = await readJsonResponse<{ questions: RawCVQuestion[] }>(res)
       setQuestions(raw)
       const mapped = (raw as RawCVQuestion[]).map((q) => mapToQuestion(q, selectedType))
-      saveCVQuestions(mapped)
+      saveCVQuestions(mapped, user?.id ?? null)
       setState('ready')
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to generate questions')
@@ -133,7 +160,7 @@ export default function CVPracticePage() {
   function startFullMock() {
     if (!questions.length) return
     const ids = questions.map((q) => q.id)
-    saveCVMockQueue(ids.slice(1))
+    saveCVMockQueue(ids.slice(1), user?.id ?? null)
     router.push(`/interview/session?questionId=${ids[0]}&source=cv`)
   }
 
@@ -223,65 +250,111 @@ export default function CVPracticePage() {
         </button>
 
         <div className="flex flex-col gap-3">
-          {questions.map((q, i) => (
-            <div
-              key={q.id}
-              className="rounded-2xl border-2 border-foreground bg-card p-5 shadow-soft transition hover:shadow-pop"
-            >
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                <div className="min-w-0 flex-1">
-                  <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs font-bold text-muted-fg">Q{i + 1}</span>
-                    <span
-                      className={clsx(
-                        'rounded-full border px-2 py-0.5 text-[10px] font-semibold',
-                        CATEGORY_COLORS[q.category] ?? 'border-border bg-muted text-slate-700'
+          {questions.map((q, i) => {
+            const mapped = mapToQuestion(q, selectedType!)
+            const probe = mapped.cvProbeKind ? TAXONOMY_LABELS[mapped.cvProbeKind] : null
+            const isFinal = mapped.roundStyle === 'final'
+            const isProbe =
+              mapped.cvProbeKind === 'credibility_challenge' ||
+              mapped.cvProbeKind === 'cv_inconsistency' ||
+              mapped.cvProbeKind === 'strongest_bullet_stress'
+            return (
+              <div
+                key={q.id}
+                className={clsx(
+                  'rounded-2xl border-2 bg-card p-5 shadow-soft transition hover:shadow-pop',
+                  isProbe ? 'border-warning/40' : 'border-foreground',
+                  isFinal && 'ring-1 ring-steel/30'
+                )}
+              >
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="min-w-0 flex-1">
+                    <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs font-bold text-muted-fg">Q{i + 1}</span>
+                      {probe && (
+                        <span
+                          className={clsx(
+                            'rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide',
+                            isProbe
+                              ? 'border-warning/35 bg-warning/10 text-warning'
+                              : 'border-steel/25 bg-steel/[0.08] text-steel'
+                          )}
+                          title="Interviewer intent"
+                        >
+                          {probe}
+                        </span>
                       )}
-                    >
-                      {q.category}
-                    </span>
-                    <span
-                      className={clsx(
-                        'text-[10px] font-semibold',
-                        DIFFICULTY_COLORS[q.difficulty] ?? 'text-muted-fg'
-                      )}
-                    >
-                      {q.difficulty}
-                    </span>
-                    {q.targetCompany && (
-                      <span className="rounded-full border border-foreground/20 bg-muted px-2 py-0.5 text-[10px] text-slate-700">
-                        {q.targetCompany}
+                      <span
+                        className={clsx(
+                          'rounded-full border px-2 py-0.5 text-[10px] font-semibold',
+                          CATEGORY_COLORS[q.category] ?? 'border-border bg-muted text-slate-700'
+                        )}
+                      >
+                        {q.category}
                       </span>
+                      <span
+                        className={clsx(
+                          'text-[10px] font-semibold',
+                          DIFFICULTY_COLORS[q.difficulty] ?? 'text-muted-fg'
+                        )}
+                      >
+                        {q.difficulty}
+                      </span>
+                      {mapped.roundStyle && (
+                        <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-fg">
+                          {mapped.roundStyle === 'final' ? 'Final-style depth' : 'First-round'}
+                        </span>
+                      )}
+                      {(mapped.targetLabel || q.targetCompany) && (
+                        <span className="rounded-full border border-foreground/20 bg-muted px-2 py-0.5 text-[10px] text-slate-700">
+                          {mapped.targetLabel ?? q.targetCompany}
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="text-sm font-medium leading-relaxed text-foreground">{q.text}</p>
+
+                    {mapped.whyAsked && (
+                      <p className="mt-2 border-l-2 border-steel/30 pl-3 text-xs leading-relaxed text-muted-fg">
+                        <span className="font-semibold text-foreground">Why this question: </span>
+                        {mapped.whyAsked}
+                      </p>
+                    )}
+
+                    {q.keyPoints.length > 0 && (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <span className="w-full text-[10px] font-bold uppercase tracking-widest text-muted-fg">
+                          Strong answer touches
+                        </span>
+                        {q.keyPoints.slice(0, 5).map((kp, j) => (
+                          <span
+                            key={j}
+                            className="inline-flex max-w-full rounded-lg border border-steel/20 bg-steel/[0.06] px-2.5 py-1 text-[11px] font-medium leading-snug text-foreground"
+                          >
+                            {kp}
+                          </span>
+                        ))}
+                        {q.keyPoints.length > 5 && (
+                          <span className="self-center text-[10px] font-medium text-muted-fg">
+                            +{q.keyPoints.length - 5} more
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
 
-                  <p className="text-sm font-medium leading-relaxed text-foreground">{q.text}</p>
-
-                  {q.keyPoints.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5">
-                      {q.keyPoints.slice(0, 3).map((kp, j) => (
-                        <span key={j} className="text-[10px] text-slate-600">
-                          · {kp}
-                        </span>
-                      ))}
-                      {q.keyPoints.length > 3 && (
-                        <span className="text-[10px] text-slate-500">+{q.keyPoints.length - 3} more</span>
-                      )}
-                    </div>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => startQuestion(q.id)}
+                    className="flex flex-shrink-0 items-center gap-1.5 rounded-full border-2 border-foreground bg-accent/10 px-3 py-2 text-sm font-bold text-accent hover:bg-accent/20"
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    Practice
+                  </button>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => startQuestion(q.id)}
-                  className="flex flex-shrink-0 items-center gap-1.5 rounded-full border-2 border-foreground bg-accent/10 px-3 py-2 text-sm font-bold text-accent hover:bg-accent/20"
-                >
-                  <Play className="h-3.5 w-3.5" />
-                  Practice
-                </button>
               </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       </AppPageShell>
     )

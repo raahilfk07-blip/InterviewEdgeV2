@@ -1,3 +1,5 @@
+import { scopedStorageKey } from './storage-scope'
+
 interface StreakData {
   currentStreak: number
   longestStreak: number
@@ -7,7 +9,11 @@ interface StreakData {
   milestonesShown: number[]
 }
 
-const KEY = 'ie_streak_v1'
+const BASE_KEY = 'ie_streak_v1'
+
+function streakKey(userId?: string | null) {
+  return scopedStorageKey(BASE_KEY, userId ?? null)
+}
 
 function today(): string {
   return new Date().toISOString().split('T')[0]
@@ -19,9 +25,9 @@ function yesterday(): string {
   return d.toISOString().split('T')[0]
 }
 
-function getRaw(): StreakData {
+function getRaw(userId?: string | null): StreakData {
   try {
-    const raw = localStorage.getItem(KEY)
+    const raw = localStorage.getItem(streakKey(userId))
     if (raw) return JSON.parse(raw) as StreakData
   } catch {}
   return {
@@ -34,14 +40,15 @@ function getRaw(): StreakData {
   }
 }
 
-function save(data: StreakData): void {
+function save(data: StreakData, userId?: string | null): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(data))
+    localStorage.setItem(streakKey(userId), JSON.stringify(data))
   } catch {}
 }
 
-export function recordPractice(): void {
-  const data = getRaw()
+/** Offline / guest streak only. Signed-in users should prefer Supabase `streaks` in UI. */
+export function recordPractice(userId?: string | null): void {
+  const data = getRaw(userId)
   const t = today()
 
   if (data.lastPracticeDate === t) return
@@ -62,7 +69,7 @@ export function recordPractice(): void {
     data.longestStreak = data.currentStreak
   }
 
-  save(data)
+  save(data, userId)
 }
 
 export interface StreakState extends StreakData {
@@ -70,8 +77,8 @@ export interface StreakState extends StreakData {
   practicedToday: boolean
 }
 
-export function getStreakData(): StreakState {
-  const data = getRaw()
+export function getStreakData(userId?: string | null): StreakState {
+  const data = getRaw(userId)
   const t = today()
   const y = yesterday()
   const practicedToday = data.lastPracticeDate === t
@@ -91,8 +98,8 @@ export interface WeekDay {
   isToday: boolean
 }
 
-export function getWeekView(): WeekDay[] {
-  const data = getRaw()
+export function getWeekView(userId?: string | null): WeekDay[] {
+  const data = getRaw(userId)
   const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
   const t = today()
   const days: WeekDay[] = []
@@ -110,13 +117,13 @@ export function getWeekView(): WeekDay[] {
   return days
 }
 
-export function getUnshownMilestone(): number | null {
-  const data = getRaw()
+export function getUnshownMilestone(userId?: string | null): number | null {
+  const data = getRaw(userId)
   const milestones = [3, 7, 14, 30, 60, 100]
   for (const m of milestones) {
     if (data.currentStreak >= m && !data.milestonesShown.includes(m)) {
       data.milestonesShown.push(m)
-      save(data)
+      save(data, userId)
       return m
     }
   }

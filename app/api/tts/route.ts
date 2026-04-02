@@ -1,17 +1,23 @@
 import { NextRequest } from 'next/server'
 import { ttsBodySchema } from '@/lib/schemas/api'
+import { jsonError } from '@/lib/api-response'
 
 export async function POST(req: NextRequest) {
   try {
     const apiKey = process.env.ELEVENLABS_API_KEY
     if (!apiKey) {
-      return Response.json({ error: 'TTS not configured' }, { status: 503 })
+      return jsonError('Voice (ElevenLabs) is not configured on the server.', 503, 'MISSING_ENV')
     }
 
-    const json = await req.json()
+    let json: unknown
+    try {
+      json = await req.json()
+    } catch {
+      return jsonError('Invalid JSON body', 400, 'INVALID_BODY')
+    }
     const parsed = ttsBodySchema.safeParse(json)
     if (!parsed.success) {
-      return Response.json({ error: 'Invalid request body', details: parsed.error.flatten().fieldErrors }, { status: 400 })
+      return Response.json({ error: 'Invalid request body', code: 'INVALID_BODY', details: parsed.error.flatten().fieldErrors }, { status: 400 })
     }
 
     const { text, voiceId: requestedVoiceId } = parsed.data

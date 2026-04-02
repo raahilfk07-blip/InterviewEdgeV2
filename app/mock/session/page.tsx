@@ -10,14 +10,42 @@ import { getRandomQuestion, getFirmQuestions, getRandomFirmQuestion } from '@/li
 import { speak, preloadVoices, stop as stopTTS } from '@/lib/tts'
 import { AIInterviewer } from '@/components/AIInterviewer'
 import { getInterviewerVoiceIdForSession } from '@/lib/interviewer-voice'
-import { buildMockInterviewUtterance, questionVoiceAgent } from '@/lib/interviewer-utterance'
+import { buildFollowUpUtterance, buildMockInterviewUtterance, questionVoiceAgent } from '@/lib/interviewer-utterance'
 import { resetInterviewerSessionIdentity } from '@/lib/interviewer-session'
 import { mockStore } from '@/lib/mock-store'
 import { sessionStore } from '@/lib/session-store'
-import { fetchWithRetry } from '@/lib/api-client'
-import type { Question, AnalysisResult, GazeSample } from '@/lib/types'
+import { fetchWithRetry, readJsonResponse } from '@/lib/api-client'
+import { useUser } from '@/hooks/useUser'
+import type { Question, AnalysisResult, GazeSample, GazeSegment, GazeTrackingSummary } from '@/lib/types'
+import { computeGazeSessionDerived } from '@/lib/eye-tracking/gaze-interpretation'
+import type { AnalysisDecisionResult } from '@/lib/schemas/api'
+import { normalizeAnalysisResult } from '@/lib/format-analysis'
 
-type Phase = 'loading' | 'intro' | 'prep' | 'recording' | 'break' | 'processing' | 'error'
+type Phase =
+  | 'loading'
+  | 'intro'
+  | 'prep'
+  | 'recording'
+  | 'break'
+  | 'processing'
+  | 'processing_decision'
+  | 'followup_prep'
+  | 'followup_recording'
+  | 'error'
+
+type RecordedSlot = {
+  blob: Blob
+  transcript: string
+  duration: number
+  eyePct: number
+  gazeTimeline: GazeSample[]
+  gazeTrackingSummary?: GazeTrackingSummary
+  gazeSegments?: GazeSegment[]
+}
+
+function mergeGazeTimelines(a: GazeSample[], b: GazeSample[], offsetSec: number): GazeSample[] {
+  return [...a, ...b.map((s) => ({ ...s, t: s.t + offsetSec }))]
+}
 
 function getSupportedMimeType(): string {
   const types = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4']
@@ -36,6 +64,7 @@ function speakText(
 function MockSession() {
   const router = useRouter()
   const params = useSearchParams()
+  const { user: authUser } = useUser()
 
   const type = params.get('type') as Parameters<typeof getRandomQuestion>[0]
   const count = parseInt(params.get('count') ?? '5', 10)
@@ -51,29 +80,48 @@ function MockSession() {
   const [micMuted, setMicMuted] = useState(false)
   const [recordingDuration, setRecordingDuration] = useState(0)
   const [prepDone, setPrepDone] = useState(false)
+  const [followUpPrepDone, setFollowUpPrepDone] = useState(false)
   const [showEyePrompt, setShowEyePrompt] = useState(false)
   const [aiSpeaking, setAiSpeaking] = useState(false)
   const [voiceWarning, setVoiceWarning] = useState('')
+  const [followUpLine, setFollowUpLine] = useState<string | null>(null)
 
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<Blob[]>([])
-  const blobsRef = useRef<Blob[]>([])
-  const eyeDataRef = useRef<number[]>([])
-  const gazeTimelinesRef = useRef<GazeSample[][]>([])
-  const durationsRef = useRef<number[]>([])
+  const slotsRef = useRef<RecordedSlot[]>([])
+  const pendingFollowUpRef = useRef<{
+    mainTranscript: string
+    mainBlob: Blob
+    mainDuration: number
+    mainGaze: GazeSample[]
+    followUpQuestion: string
+  } | null>(null)
   const durationTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const recordingStartRef = useRef(0)
   const cameraStartedRef = useRef(false)
   const notLookingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const ttsStopRef = useRef<(() => void) | null>(null)
   const processingRef = useRef(false)
+  const processingAllRef = useRef(false)
+  const recordingKindRef = useRef<'main' | 'followup'>('main')
 
-  const isRecording = phase === 'recording'
-  const isEyeTrackingActive = phase === 'prep' || phase === 'recording'
-  const { modelsLoaded, loadError: eyeLoadError, isLooking, eyeContactPercent, reset: resetEyeContact, getPercent, getGazeTimeline } =
-    useEyeContact(videoRef, isEyeTrackingActive)
+  const isRecording = phase === 'recording' || phase === 'followup_recording'
+  const isEyeTrackingActive =
+    phase === 'prep' || phase === 'recording' || phase === 'followup_prep' || phase === 'followup_recording'
+  const {
+    modelsLoaded,
+    loadError: eyeLoadError,
+    liveAttentionLabel,
+    trackingQuality,
+    eyeContactPercent,
+    reset: resetEyeContact,
+    getGazeDerived,
+    getGazeTimeline,
+  } = useEyeContact(videoRef, isEyeTrackingActive, {
+    calibrationActive: phase === 'prep' || phase === 'followup_prep',
+  })
 
   const currentQuestion = questions[currentIndex]
   const agent = currentQuestion ? questionVoiceAgent(currentQuestion) : null
@@ -86,24 +134,25 @@ function MockSession() {
     resetInterviewerSessionIdentity()
   }, [])
 
-  // ── Eye contact prompt (prep + recording)
+  // ── Eye prompt: sustained off-camera only (see interview session)
   useEffect(() => {
     if (!isEyeTrackingActive || !modelsLoaded) {
       if (notLookingTimerRef.current) clearTimeout(notLookingTimerRef.current)
       setShowEyePrompt(false)
       return
     }
-    if (isLooking) {
+    const shouldNudge = liveAttentionLabel === 'off_camera'
+    if (!shouldNudge) {
       if (notLookingTimerRef.current) clearTimeout(notLookingTimerRef.current)
       notLookingTimerRef.current = null
       setShowEyePrompt(false)
-    } else {
-      if (!notLookingTimerRef.current) {
-        notLookingTimerRef.current = setTimeout(() => setShowEyePrompt(true), 1000)
-      }
+      return
+    }
+    if (!notLookingTimerRef.current) {
+      notLookingTimerRef.current = setTimeout(() => setShowEyePrompt(true), 1500)
     }
     return () => { if (notLookingTimerRef.current) clearTimeout(notLookingTimerRef.current) }
-  }, [isLooking, isEyeTrackingActive, modelsLoaded])
+  }, [liveAttentionLabel, isEyeTrackingActive, modelsLoaded])
 
   // ── Build question list ───────────────────────────────────────────────────
   useEffect(() => {
@@ -136,6 +185,8 @@ function MockSession() {
 
     setQuestions(list.slice(0, count))
     mockStore.startSession(Date.now().toString())
+    slotsRef.current = []
+    pendingFollowUpRef.current = null
     setPhase('intro')
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -179,6 +230,8 @@ function MockSession() {
         mediaRecorderRef.current.stop()
       }
       if (durationTimerRef.current) clearInterval(durationTimerRef.current)
+      ttsStopRef.current?.()
+      ttsStopRef.current = null
       stopTTS()
     }
   }, [])
@@ -199,6 +252,10 @@ function MockSession() {
   function stopInterview() {
     const confirmed = window.confirm('Stop this mock interview and return to setup? Your current progress in this session will be discarded.')
     if (!confirmed) return
+    setFollowUpLine(null)
+    pendingFollowUpRef.current = null
+    ttsStopRef.current?.()
+    ttsStopRef.current = null
     stopTTS()
     if (durationTimerRef.current) clearInterval(durationTimerRef.current)
     if (notLookingTimerRef.current) clearTimeout(notLookingTimerRef.current)
@@ -242,6 +299,36 @@ function MockSession() {
     )
   }
 
+  function speakFollowUpAloud(q: Question, followUpQuestion: string) {
+    if (!q) return
+    setFollowUpPrepDone(false)
+    setAiSpeaking(true)
+    const text = buildFollowUpUtterance(q, questionVoiceAgent(q), followUpQuestion)
+    const voiceId = getInterviewerVoiceIdForSession()
+    ttsStopRef.current = speakText(
+      text,
+      voiceId,
+      () => setAiSpeaking(false),
+      (err) => {
+        if (err.toLowerCase().includes('fallback')) {
+          setVoiceWarning('Using browser voice fallback.')
+          return
+        }
+        setAiSpeaking(false)
+      }
+    )
+  }
+
+  function buildMemoryForIndex(idx: number): string {
+    let s = ''
+    for (let j = 0; j < idx; j++) {
+      const t = slotsRef.current[j]?.transcript
+      if (t)
+        s += `Earlier Q${j + 1}: ${t.slice(0, 240)}${t.length > 240 ? '...' : ''}\n`
+    }
+    return s.trim()
+  }
+
   // ── Start recording ───────────────────────────────────────────────────────
   const startRecording = useCallback(async () => {
     const hasLiveVideoTrack =
@@ -264,9 +351,12 @@ function MockSession() {
     mr.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data) }
     mediaRecorderRef.current = mr
     mr.start(250)
+    recordingKindRef.current = 'main'
     recordingStartRef.current = Date.now()
     setRecordingDuration(0)
     setPhase('recording')
+    ttsStopRef.current?.()
+    ttsStopRef.current = null
     stopTTS()
 
     durationTimerRef.current = setInterval(() => {
@@ -274,48 +364,220 @@ function MockSession() {
     }, 1000)
   }, [cameraReady, resetEyeContact, requestCamera])
 
-  // ── Stop recording ────────────────────────────────────────────────────────
+  const startFollowUpRecording = useCallback(async () => {
+    const hasLiveVideoTrack =
+      !!streamRef.current &&
+      streamRef.current.getVideoTracks().some((t) => t.readyState === 'live')
+    if (!hasLiveVideoTrack || !cameraReady) {
+      const ok = await requestCamera()
+      if (!ok) return
+    }
+    if (!streamRef.current) return
+    if (mediaRecorderRef.current?.state === 'recording') return
+
+    resetEyeContact()
+    chunksRef.current = []
+    const mr = new MediaRecorder(streamRef.current, {
+      mimeType: getSupportedMimeType(),
+      videoBitsPerSecond: 500_000,
+      audioBitsPerSecond: 128_000,
+    } as MediaRecorderOptions)
+    mr.ondataavailable = (e) => {
+      if (e.data.size > 0) chunksRef.current.push(e.data)
+    }
+    mediaRecorderRef.current = mr
+    mr.start(250)
+    recordingKindRef.current = 'followup'
+    recordingStartRef.current = Date.now()
+    setRecordingDuration(0)
+    setPhase('followup_recording')
+    ttsStopRef.current?.()
+    ttsStopRef.current = null
+    stopTTS()
+
+    durationTimerRef.current = setInterval(() => {
+      setRecordingDuration(Math.floor((Date.now() - recordingStartRef.current) / 1000))
+    }, 1000)
+  }, [cameraReady, resetEyeContact, requestCamera])
+
+  // ── Stop recording (main or follow-up) ────────────────────────────────────
   const stopRecording = useCallback(async () => {
     if (!mediaRecorderRef.current) return
     if (processingRef.current) return
+    if (processingAllRef.current) return
     processingRef.current = true
 
     try {
-    if (durationTimerRef.current) clearInterval(durationTimerRef.current)
+      if (durationTimerRef.current) clearInterval(durationTimerRef.current)
 
-    const elapsedSec = (Date.now() - recordingStartRef.current) / 1000
-    const duration = Math.max(1, Math.ceil(elapsedSec))
-    const eyePct = getPercent()
+      const elapsedSec = (Date.now() - recordingStartRef.current) / 1000
+      const duration = Math.max(1, Math.ceil(elapsedSec))
+      const gazeTimeline = getGazeTimeline()
+      const gazeDerived = getGazeDerived(duration)
+      const eyePct = gazeDerived.eyeContactPercent
 
-    const mr = mediaRecorderRef.current
-    if (mr.state === 'recording') {
+      const mr = mediaRecorderRef.current
+      if (mr.state !== 'recording') return
       try {
         mr.requestData()
       } catch {
         /* ignore */
       }
-    }
-    mr.stop()
-    await new Promise<void>((r) => { mr.onstop = () => r() })
+      mr.stop()
+      await new Promise<void>((r) => {
+        mr.onstop = () => r()
+      })
 
-    const blob = new Blob(chunksRef.current, { type: chunksRef.current[0]?.type ?? 'video/webm' })
-    blobsRef.current.push(blob)
-    eyeDataRef.current.push(eyePct)
-    gazeTimelinesRef.current.push(getGazeTimeline())
-    durationsRef.current.push(duration)
+      const blob = new Blob(chunksRef.current, { type: chunksRef.current[0]?.type ?? 'video/webm' })
+      if (blob.size > 24 * 1024 * 1024) {
+        setErrorMsg('Recording is too large for transcription. Please keep answers under 90 seconds.')
+        setPhase('error')
+        return
+      }
+      if (blob.size === 0) {
+        setErrorMsg('No camera data was captured. Record for at least one second, then stop.')
+        setPhase('error')
+        return
+      }
 
-    const isLast = currentIndex >= questions.length - 1
-    if (isLast) {
-      setPhase('processing')
-      setProcessingIndex(0)
-      processAll()
-    } else {
-      setPhase('break')
-    }
+      const q = questions[currentIndex]
+      if (!q) return
+
+      const isLast = currentIndex >= questions.length - 1
+      const kind = recordingKindRef.current
+
+      const runProcessAll = async () => {
+        setPhase('processing')
+        setProcessingIndex(0)
+        processingAllRef.current = true
+        try {
+          await processAll()
+        } finally {
+          processingAllRef.current = false
+        }
+      }
+
+      if (kind === 'followup') {
+        setPhase('processing_decision')
+        const pending = pendingFollowUpRef.current
+        if (!pending) {
+          setPhase('error')
+          return
+        }
+
+        const fd = new FormData()
+        fd.append('video', blob, 'recording.webm')
+        const tRes = await fetchWithRetry('/api/transcribe', { method: 'POST', body: fd }, 1, 90000)
+        const tData = await readJsonResponse<{ transcript: string }>(tRes)
+        const followTranscript = tData.transcript?.trim() ?? ''
+
+        const durTotal = pending.mainDuration + duration
+        const mergedGaze = mergeGazeTimelines(pending.mainGaze, gazeTimeline, pending.mainDuration)
+        const mergedDerived = computeGazeSessionDerived(mergedGaze, durTotal)
+        const mergedTranscript = `${pending.mainTranscript}\n\n---\nInterviewer: ${pending.followUpQuestion}\n\nCandidate: ${followTranscript}`
+
+        slotsRef.current.push({
+          blob: pending.mainBlob,
+          transcript: mergedTranscript,
+          duration: durTotal,
+          eyePct: mergedDerived.eyeContactPercent,
+          gazeTimeline: mergedGaze,
+          gazeTrackingSummary: mergedDerived.gazeTrackingSummary,
+          gazeSegments: mergedDerived.gazeSegments,
+        })
+        pendingFollowUpRef.current = null
+
+        if (isLast) await runProcessAll()
+        else setPhase('break')
+        return
+      }
+
+      // Main answer
+      setPhase('processing_decision')
+      const fd = new FormData()
+      fd.append('video', blob, 'recording.webm')
+      const tRes = await fetchWithRetry('/api/transcribe', { method: 'POST', body: fd }, 1, 90000)
+      const tData = await readJsonResponse<{ transcript: string }>(tRes)
+      const transcript = tData.transcript?.trim() ?? ''
+
+      if (!transcript) {
+        slotsRef.current.push({
+          blob,
+          transcript: '',
+          duration,
+          eyePct,
+          gazeTimeline,
+          gazeTrackingSummary: gazeDerived.gazeTrackingSummary,
+          gazeSegments: gazeDerived.gazeSegments,
+        })
+        if (isLast) await runProcessAll()
+        else setPhase('break')
+        return
+      }
+
+      let decision: AnalysisDecisionResult | null = null
+      try {
+        const dRes = await fetchWithRetry(
+          '/api/analyze',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              question: q.text,
+              transcript,
+              duration,
+              modelAnswer: '',
+              keyPoints: [],
+              eyeContactPercent: eyePct,
+              interviewType: q.type,
+              questionCategory: q.category,
+              firm: q.firm || firm || undefined,
+              interactionPhase: 'decision_only',
+              interviewMemory: buildMemoryForIndex(currentIndex),
+            }),
+          },
+          1,
+          60000
+        )
+        decision = await readJsonResponse<AnalysisDecisionResult>(dRes)
+      } catch {
+        decision = null
+      }
+
+      const fq = decision?.followUpQuestion?.trim()
+      const wantFollowUp =
+        !!decision && decision.followUpRecommended && !!fq && !decision.wouldMoveOn
+
+      if (wantFollowUp && fq) {
+        pendingFollowUpRef.current = {
+          mainTranscript: transcript,
+          mainBlob: blob,
+          mainDuration: duration,
+          mainGaze: gazeTimeline,
+          followUpQuestion: fq,
+        }
+        setFollowUpLine(fq)
+        setPhase('followup_prep')
+        speakFollowUpAloud(q, fq)
+        return
+      }
+
+      slotsRef.current.push({
+        blob,
+        transcript,
+        duration,
+        eyePct,
+        gazeTimeline,
+        gazeTrackingSummary: gazeDerived.gazeTrackingSummary,
+        gazeSegments: gazeDerived.gazeSegments,
+      })
+
+      if (isLast) await runProcessAll()
+      else setPhase('break')
     } finally {
       processingRef.current = false
     }
-  }, [currentIndex, questions.length, getPercent, getGazeTimeline]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [currentIndex, questions, firm, getGazeDerived, getGazeTimeline]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Break → next question with TTS ────────────────────────────────────────
   const onBreakComplete = useCallback(() => {
@@ -323,35 +585,80 @@ function MockSession() {
       const nextIndex = currentIndex + 1
       setCurrentIndex(nextIndex)
       setPrepDone(false)
+      setFollowUpLine(null)
       const nextQ = questions[nextIndex]
       if (nextQ) speakQuestionAloud(nextQ, false, nextIndex)
       setPhase('prep')
     }, 0)
   }, [currentIndex, questions]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ── Process all recordings ────────────────────────────────────────────────
+  // ── Process all recordings (uses pre-transcribed slots when available) ───
   const processAll = useCallback(async () => {
     const qs = questions
-    const blobs = blobsRef.current
-    const eyes = eyeDataRef.current
-    const gazeTimelines = gazeTimelinesRef.current
-    const durations = durationsRef.current
+    const slots = slotsRef.current
 
     for (let i = 0; i < qs.length; i++) {
       setProcessingIndex(i)
-      const blob = blobs[i]
+      const slot = slots[i]
       const q = qs[i]
-      const eyePct = eyes[i]
-      const gazeTimeline = gazeTimelines[i]
-      const dur = durations[i]
+      const blob = slot?.blob
+      const eyePct = slot?.eyePct
+      const gazeTimeline = slot?.gazeTimeline
+      const gazeTrackingSummary = slot?.gazeTrackingSummary
+      const gazeSegments = slot?.gazeSegments
+      const dur = slot?.duration
+      if (!slot?.blob || !q) {
+        // If we somehow have a missing blob/question entry, record a failed analysis instead of crashing the loop.
+        mockStore.addResponse({
+          id: `${Date.now()}_${i}_missing`,
+          question: q ?? qs[i] ?? {
+            id: `missing_${i}`,
+            type: 'IB',
+            category: 'Technical',
+            difficulty: 'Medium',
+            text: 'Recording missing for this question.',
+            modelAnswer: '',
+            keyPoints: [],
+            prepTime: 30,
+            answerTime: 120,
+          },
+          transcript: '',
+          analysis: {
+            contentScore: 0,
+            structureScore: 0,
+            communicationScore: 0,
+            overallScore: 0,
+            strengths: [],
+            improvements: ['This answer could not be processed due to a recording error.'],
+            fillerWords: {},
+            fillerCount: 0,
+            wordsPerMinute: 0,
+            keyPointsCovered: [],
+            keyPointsMissed: q?.keyPoints || [],
+            timestampedFeedback: [],
+            summary: 'This mock question could not be processed because the recording data was missing.',
+            modelComparison: '',
+          },
+          eyeContactPercent: typeof eyePct === 'number' ? eyePct : 0,
+          duration: typeof dur === 'number' && isFinite(dur) ? dur : 0,
+          createdAt: new Date().toISOString(),
+        })
+        continue
+      }
+
+      const safeDuration = typeof dur === 'number' && isFinite(dur) ? dur : 0
+      const safeEyePct = typeof eyePct === 'number' && isFinite(eyePct) ? eyePct : 0
 
       try {
-        const fd = new FormData()
-        fd.append('video', blob, 'recording.webm')
-        const tRes = await fetchWithRetry('/api/transcribe', { method: 'POST', body: fd }, 1, 90000)
-        const tData = await tRes.json()
-        if (!tRes.ok || tData.error) throw new Error(tData.error || 'Transcription failed')
-        const transcript: string = tData.transcript
+        let transcript = slot?.transcript ?? ''
+
+        if (!transcript.trim()) {
+          const fd = new FormData()
+          fd.append('video', blob, 'recording.webm')
+          const tRes = await fetchWithRetry('/api/transcribe', { method: 'POST', body: fd }, 1, 90000)
+          const tData = await readJsonResponse<{ transcript: string }>(tRes)
+          transcript = tData.transcript
+        }
 
         if (!transcript || !transcript.trim()) {
           const analysis: AnalysisResult = {
@@ -378,9 +685,11 @@ function MockSession() {
             videoUrl,
             transcript: '',
             analysis,
-            eyeContactPercent: eyePct,
-            duration: dur,
+            eyeContactPercent: safeEyePct,
+            duration: safeDuration,
             ...(gazeTimeline?.length ? { gazeTimeline } : {}),
+            ...(gazeTrackingSummary ? { gazeTrackingSummary } : {}),
+            ...(gazeSegments?.length ? { gazeSegments } : {}),
             createdAt: new Date().toISOString(),
           })
           continue
@@ -390,16 +699,28 @@ function MockSession() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            question: q.text, transcript, duration: dur,
-            modelAnswer: q.modelAnswer, keyPoints: q.keyPoints, eyeContactPercent: eyePct,
+            question: q.text,
+            transcript,
+            duration: safeDuration,
+            modelAnswer: q.modelAnswer,
+            keyPoints: q.keyPoints,
+            eyeContactPercent: safeEyePct,
             interviewType: q.type,
             questionCategory: q.category,
             firm: q.firm || firm || undefined,
+            interactionPhase: 'full',
+            interviewMemory: (() => {
+              let s = ''
+              for (let j = 0; j < i; j++) {
+                const t = slotsRef.current[j]?.transcript
+                if (t) s += `Earlier Q${j + 1}: ${t.slice(0, 240)}${t.length > 240 ? '...' : ''}\n`
+              }
+              return s.trim()
+            })(),
           }),
         }, 1, 60000)
-        const aData = await aRes.json()
-        if (!aRes.ok || aData.error) throw new Error(aData.error || 'Analysis failed')
-        const analysis: AnalysisResult = aData
+        const analysisRaw = await readJsonResponse<unknown>(aRes)
+        const analysis = normalizeAnalysisResult(analysisRaw)
 
         const videoUrl = URL.createObjectURL(blob)
         mockStore.addResponse({
@@ -408,9 +729,11 @@ function MockSession() {
           videoUrl,
           transcript,
           analysis,
-          eyeContactPercent: eyePct,
-          duration: dur,
+          eyeContactPercent: safeEyePct,
+          duration: safeDuration,
           ...(gazeTimeline?.length ? { gazeTimeline } : {}),
+          ...(gazeTrackingSummary ? { gazeTrackingSummary } : {}),
+          ...(gazeSegments?.length ? { gazeSegments } : {}),
           createdAt: new Date().toISOString(),
         })
       } catch {
@@ -419,6 +742,8 @@ function MockSession() {
           question: q,
           transcript: '',
           ...(gazeTimeline?.length ? { gazeTimeline } : {}),
+          ...(gazeTrackingSummary ? { gazeTrackingSummary } : {}),
+          ...(gazeSegments?.length ? { gazeSegments } : {}),
           analysis: {
             contentScore: 0,
             structureScore: 0,
@@ -435,31 +760,31 @@ function MockSession() {
             summary: 'This question could not be processed. Check your microphone is working and try speaking more clearly.',
             modelComparison: '',
           },
-          eyeContactPercent: eyes[i] ?? 0,
-          duration: dur ?? 0,
+          eyeContactPercent: typeof eyePct === 'number' ? eyePct : 0,
+          duration: typeof dur === 'number' ? dur : 0,
           createdAt: new Date().toISOString(),
         })
       }
     }
 
-    mockStore.persist()
+    mockStore.persist(authUser?.id ?? null)
     const responses = mockStore.getResponses()
-    if (responses[0]) sessionStore.setResponse(responses[0])
+    if (responses[0]) sessionStore.setResponse(responses[0], authUser?.id ?? null)
     router.push(`/mock/results?sessionId=${mockStore.getSession().sessionId}`)
-  }, [questions, router])
+  }, [questions, router, authUser?.id, firm])
 
   // ═══════════════════════════════════════════════════════════════════════════
   // RENDER
   // ═══════════════════════════════════════════════════════════════════════════
 
   if (phase === 'loading') return (
-    <div className="flex h-[calc(100dvh-4rem)] items-center justify-center bg-[#07090f]">
+    <div className="flex h-[calc(100dvh-4rem)] items-center justify-center bg-studio">
       <Loader2 className="h-8 w-8 animate-spin text-primary" />
     </div>
   )
 
   if (phase === 'error') return (
-    <div className="flex h-[calc(100dvh-4rem)] flex-col items-center justify-center gap-5 bg-[#07090f] px-4 text-center">
+    <div className="flex h-[calc(100dvh-4rem)] flex-col items-center justify-center gap-5 bg-studio px-4 text-center">
       <AlertCircle className="h-12 w-12 text-danger" />
       <p className="text-xl font-bold text-white">Something went wrong</p>
       <p className="text-slate-400">{errorMsg}</p>
@@ -480,7 +805,7 @@ function MockSession() {
   )
 
   if (phase === 'intro') return (
-    <div className="flex min-h-[calc(100dvh-4rem)] flex-col items-center justify-center gap-6 overflow-y-auto bg-[#07090f] px-4 py-8 text-center sm:gap-8">
+    <div className="flex min-h-[calc(100dvh-4rem)] flex-col items-center justify-center gap-6 overflow-y-auto bg-studio px-4 py-8 text-center sm:gap-8">
       <div>
         <p className="mb-2 text-sm font-bold uppercase tracking-widest text-slate-500">Mock Interview</p>
         <h1 className="text-3xl font-black text-white">
@@ -510,8 +835,16 @@ function MockSession() {
     </div>
   )
 
+  if (phase === 'processing_decision') return (
+    <div className="flex min-h-[calc(100dvh-4rem)] flex-col items-center justify-center gap-4 bg-studio px-4 py-8 text-center">
+      <Loader2 className="h-12 w-12 animate-spin text-primary" />
+      <p className="text-lg font-bold text-white">Listening back…</p>
+      <p className="max-w-sm text-sm text-slate-400">Deciding whether to ask a quick follow-up</p>
+    </div>
+  )
+
   if (phase === 'processing') return (
-    <div className="flex min-h-[calc(100dvh-4rem)] flex-col items-center justify-center gap-6 overflow-y-auto bg-[#07090f] px-4 py-8 text-center sm:gap-8">
+    <div className="flex min-h-[calc(100dvh-4rem)] flex-col items-center justify-center gap-6 overflow-y-auto bg-studio px-4 py-8 text-center sm:gap-8">
       <Loader2 className="h-14 w-14 animate-spin text-primary" />
       <div>
         <h2 className="mb-2 text-2xl font-black text-white">Reviewing your answers…</h2>
@@ -521,7 +854,7 @@ function MockSession() {
         {questions.map((q, i) => (
           <div key={q.id} className={clsx(
             'flex items-center gap-3 rounded-xl px-4 py-2.5 text-sm transition',
-            i < processingIndex ? 'text-success' : i === processingIndex ? 'bg-primary/10 text-primary-light' : 'text-slate-500'
+            i < processingIndex ? 'text-steel' : i === processingIndex ? 'bg-primary/10 text-primary-light' : 'text-slate-500'
           )}>
             {i < processingIndex
               ? <CheckCircle2 className="h-4 w-4 flex-shrink-0" />
@@ -536,8 +869,8 @@ function MockSession() {
   )
 
   if (phase === 'break') return (
-    <div className="flex h-[calc(100dvh-4rem)] flex-col items-center justify-center gap-6 bg-[#07090f] px-4 text-center">
-      <CheckCircle2 className="h-16 w-16 text-success" />
+    <div className="flex h-[calc(100dvh-4rem)] flex-col items-center justify-center gap-6 bg-studio px-4 text-center">
+      <CheckCircle2 className="h-16 w-16 text-steel" />
       <div>
         <h2 className="text-2xl font-black text-white">Got it — saved</h2>
         <p className="mt-2 text-slate-400">
@@ -557,9 +890,9 @@ function MockSession() {
 
   // ── Main: Zoom-call layout ─────────────────────────────────────────────────
   return (
-    <div className="flex h-[calc(100dvh-4rem)] max-h-[calc(100dvh-4rem)] flex-col overflow-hidden bg-[#07090f]">
+    <div className="flex h-[calc(100dvh-4rem)] max-h-[calc(100dvh-4rem)] flex-col overflow-hidden bg-studio">
       {/* Top bar */}
-      <div className="flex shrink-0 items-center justify-between border-b border-white/10 bg-[#0b0f18]/70 px-3 py-2 backdrop-blur-sm sm:px-6 sm:py-2.5">
+      <div className="flex shrink-0 items-center justify-between border-b border-white/10 bg-studio-elevated/70 px-3 py-2 backdrop-blur-sm sm:px-6 sm:py-2.5">
         <div className="flex items-center gap-3">
           <span className="text-xs font-semibold text-slate-400">
             Prompt {currentIndex + 1} of {questions.length}
@@ -578,7 +911,10 @@ function MockSession() {
         </div>
         <div>
           <div className="flex items-center gap-2">
-            {(phase === 'prep' || phase === 'recording') && (
+            {(phase === 'prep' ||
+              phase === 'recording' ||
+              phase === 'followup_prep' ||
+              phase === 'followup_recording') && (
               <button
                 onClick={stopInterview}
                 className="rounded-full border border-danger/50 bg-danger/20 px-3 py-1 text-xs font-bold text-danger hover:bg-danger/30"
@@ -586,7 +922,7 @@ function MockSession() {
                 Stop Interview
               </button>
             )}
-            {phase === 'recording' && (
+            {(phase === 'recording' || phase === 'followup_recording') && (
               <span className="flex items-center gap-1.5 rounded-full bg-danger/20 px-3 py-1 text-xs font-bold text-danger">
                 <span className="h-1.5 w-1.5 rounded-full bg-danger animate-pulse" />
                 {String(Math.floor(recordingDuration / 60)).padStart(2, '0')}:
@@ -603,12 +939,16 @@ function MockSession() {
         <div className="relative min-h-0 overflow-hidden rounded-2xl border border-white/10 bg-slate-900/50">
           <AIInterviewer
             speaking={aiSpeaking}
-            listening={phase === 'recording'}
-            idle={phase !== 'recording' && !aiSpeaking}
+            listening={phase === 'recording' || phase === 'followup_recording'}
+            idle={phase !== 'recording' && phase !== 'followup_recording' && !aiSpeaking}
             firm={firm}
             agentName={agent?.name}
           />
-          {(phase === 'prep' || phase === 'recording') && currentQuestion && (
+          {(phase === 'prep' ||
+            phase === 'recording' ||
+            phase === 'followup_prep' ||
+            phase === 'followup_recording') &&
+            currentQuestion && (
             <div className="absolute bottom-0 left-0 right-0 max-h-[45%] overflow-y-auto bg-gradient-to-t from-black/95 via-black/70 to-transparent p-3 sm:p-4">
               {aiSpeaking && (
                 <div className="mb-1.5 flex items-center gap-1.5">
@@ -616,9 +956,18 @@ function MockSession() {
                   <span className="text-xs font-medium text-primary-light">Speaking…</span>
                 </div>
               )}
-              <p className="text-sm font-medium leading-snug text-white line-clamp-4 sm:line-clamp-3">
-                {currentQuestion.text}
-              </p>
+              {(phase === 'followup_prep' || phase === 'followup_recording') && followUpLine ? (
+                <p className="text-sm font-medium leading-snug text-white line-clamp-5 sm:line-clamp-4">
+                  <span className="mb-1 block text-[10px] font-bold uppercase tracking-widest text-steel-light">
+                    Follow-up
+                  </span>
+                  {followUpLine}
+                </p>
+              ) : (
+                <p className="text-sm font-medium leading-snug text-white line-clamp-4 sm:line-clamp-3">
+                  {currentQuestion.text}
+                </p>
+              )}
             </div>
           )}
           <div className="absolute top-3 left-3 rounded-lg bg-black/50 px-2.5 py-1 text-xs font-medium text-slate-300 backdrop-blur-sm">
@@ -654,19 +1003,35 @@ function MockSession() {
             </div>
           )}
 
-          {phase === 'recording' && (
+          {(phase === 'recording' || phase === 'followup_recording') && (
             <div className="absolute top-3 left-3 flex items-center gap-1.5 rounded-full bg-danger/90 px-2.5 py-1 text-xs font-bold text-white backdrop-blur-sm">
               <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
-              REC
+              {phase === 'followup_recording' ? 'FOLLOW-UP' : 'REC'}
             </div>
           )}
-          {(phase === 'prep' || phase === 'recording') && modelsLoaded && (
-            <div className={clsx(
-              'absolute top-3 right-3 flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold backdrop-blur-sm',
-              isLooking ? 'bg-success/80 text-white' : 'bg-warning/90 text-black'
-            )}>
+          {(phase === 'prep' ||
+            phase === 'recording' ||
+            phase === 'followup_prep' ||
+            phase === 'followup_recording') &&
+            modelsLoaded && (
+            <div
+              className={clsx(
+                'absolute top-3 right-3 flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold backdrop-blur-sm',
+                liveAttentionLabel === 'on_camera' && 'bg-steel/85 text-white',
+                liveAttentionLabel === 'off_camera' && 'bg-warning/90 text-foreground',
+                liveAttentionLabel === 'drifting' && 'border border-white/20 bg-white/15 text-slate-100',
+                liveAttentionLabel === 'uncertain' && 'border border-white/15 bg-black/50 text-slate-400'
+              )}
+              title={
+                trackingQuality === 'weak'
+                  ? 'Tracking is shaky — score is approximate'
+                  : trackingQuality === 'moderate'
+                    ? 'Moderate tracking quality'
+                    : 'Strong face lock'
+              }
+            >
               <Eye className="h-3 w-3" />
-              {eyeContactPercent}%
+              {liveAttentionLabel === 'uncertain' && trackingQuality !== 'unavailable' ? '—' : `${eyeContactPercent}%`}
             </div>
           )}
           <div className="absolute bottom-3 left-3 rounded-lg bg-black/50 px-2.5 py-1 text-xs font-medium text-slate-300 backdrop-blur-sm">
@@ -698,14 +1063,38 @@ function MockSession() {
             </div>
           )}
 
-          {phase === 'recording' && currentQuestion && (
+          {phase === 'followup_prep' && currentQuestion && (
+            <div className="flex flex-col items-center gap-1.5 sm:gap-2">
+              <CountdownTimer
+                key={`fuprep-${currentIndex}`}
+                duration={10}
+                onComplete={() => setTimeout(() => { setFollowUpPrepDone(true); startFollowUpRecording() }, 0)}
+                phase="prep"
+                label="PREP"
+                paused={followUpPrepDone}
+                size={96}
+              />
+              <button
+                onClick={() => { setFollowUpPrepDone(true); startFollowUpRecording() }}
+                className="rounded-lg border border-white/10 px-4 py-1.5 text-xs font-semibold text-slate-300 transition hover:border-white/30 hover:text-white sm:px-5 sm:py-2"
+              >
+                Answer follow-up now
+              </button>
+            </div>
+          )}
+
+          {(phase === 'recording' || phase === 'followup_recording') && currentQuestion && (
             <div className="flex flex-col items-center gap-3 sm:flex-row sm:gap-6">
               <CountdownTimer
-                key={`answer-${currentIndex}`}
-                duration={currentQuestion.answerTime}
+                key={`answer-${currentIndex}-${phase}`}
+                duration={
+                  phase === 'followup_recording'
+                    ? Math.min(60, currentQuestion.answerTime)
+                    : currentQuestion.answerTime
+                }
                 onComplete={() => setTimeout(() => stopRecording(), 0)}
                 phase="recording"
-                label="ANSWER"
+                label={phase === 'followup_recording' ? 'FOLLOW-UP' : 'ANSWER'}
                 size={96}
               />
               <button
@@ -713,13 +1102,20 @@ function MockSession() {
                 className="flex items-center gap-2 rounded-xl bg-danger px-5 py-2 text-center text-sm font-bold text-white transition hover:bg-red-400 sm:px-6 sm:py-2.5"
               >
                 <Square className="h-3.5 w-3.5 fill-white" />
-                {currentIndex < questions.length - 1 ? 'Record answer and continue' : 'Finish interview'}
+                {phase === 'followup_recording'
+                  ? 'Submit follow-up'
+                  : currentIndex < questions.length - 1
+                    ? 'Record answer and continue'
+                    : 'Finish interview'}
               </button>
             </div>
           )}
         </div>
 
-        {(phase === 'prep' || phase === 'recording') && (
+        {(phase === 'prep' ||
+          phase === 'recording' ||
+          phase === 'followup_prep' ||
+          phase === 'followup_recording') && (
           <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
             <button
               onClick={toggleMic}
@@ -738,18 +1134,34 @@ function MockSession() {
               'flex items-center gap-2 rounded-xl border px-4 py-2 text-sm transition',
               !modelsLoaded
                 ? 'border-white/5 text-slate-500'
-                : isLooking
-                ? 'border-white/10 bg-transparent text-slate-500'
+                : liveAttentionLabel === 'on_camera'
+                ? 'border-white/10 bg-transparent text-slate-400'
+                : liveAttentionLabel === 'uncertain'
+                ? 'border-white/10 bg-white/5 text-slate-500'
+                : liveAttentionLabel === 'drifting'
+                ? 'border-white/15 bg-white/5 text-slate-400'
                 : 'border-warning/30 bg-warning/10 text-warning'
             )}>
               {!modelsLoaded ? (
                 <><EyeOff className="h-4 w-4" /><span className="text-xs">{eyeLoadError ? 'Eye tracking unavailable' : 'Loading…'}</span></>
               ) : (
                 <>
-                  {isLooking
-                    ? <span className="h-2 w-2 rounded-full bg-success" />
-                    : <Eye className="h-4 w-4" />}
-                  <span className="text-xs">{isLooking ? `${eyeContactPercent}%` : 'Eyes on camera lens'}</span>
+                  {liveAttentionLabel === 'on_camera' ? (
+                    <span className="h-2 w-2 rounded-full bg-steel" />
+                  ) : liveAttentionLabel === 'uncertain' ? (
+                    <span className="h-2 w-2 rounded-full bg-slate-500/80" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                  <span className="text-xs">
+                    {liveAttentionLabel === 'on_camera'
+                      ? `${eyeContactPercent}% · On lens`
+                      : liveAttentionLabel === 'uncertain'
+                        ? 'Finding your face…'
+                        : liveAttentionLabel === 'drifting'
+                          ? 'Settling…'
+                          : 'Eyes on camera lens'}
+                  </span>
                 </>
               )}
             </div>
@@ -763,7 +1175,7 @@ function MockSession() {
 export default function MockSessionWrapper() {
   return (
     <Suspense fallback={
-      <div className="flex h-[calc(100dvh-4rem)] items-center justify-center bg-[#07090f]">
+      <div className="flex h-[calc(100dvh-4rem)] items-center justify-center bg-studio">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
       </div>
     }>

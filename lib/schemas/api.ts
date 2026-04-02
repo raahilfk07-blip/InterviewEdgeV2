@@ -11,9 +11,25 @@ export const analyzeBodySchema = z.object({
   interviewType: z.string().optional().default('IB'),
   questionCategory: z.string().optional().default('Technical'),
   firm: z.string().nullable().optional(),
+  /** full = scores + coach debrief; decision_only = lightweight follow-up judgement (mock mid-session) */
+  interactionPhase: z.enum(['full', 'decision_only']).optional().default('full'),
+  /** Prior questions / memory lines for mock coherence */
+  interviewMemory: z.string().optional().default(''),
 })
 
 export type AnalyzeBody = z.infer<typeof analyzeBodySchema>
+
+/** Lightweight output for interactionPhase decision_only (mock follow-up gate) */
+export const analysisDecisionResultSchema = z.object({
+  answerClassification: z.string(),
+  interviewerJudgement: z.string(),
+  followUpRecommended: z.boolean(),
+  followUpMode: z.string(),
+  followUpQuestion: z.string().nullable().optional(),
+  wouldMoveOn: z.boolean(),
+})
+
+export type AnalysisDecisionResult = z.infer<typeof analysisDecisionResultSchema>
 
 /** Core fields Claude must return — remainder passthrough for forward compatibility */
 export const analysisResultSchema = z
@@ -29,6 +45,8 @@ export const analysisResultSchema = z
 
 /** POST /api/save-response */
 export const saveResponseBodySchema = z.object({
+  /** Client-generated UUID so feedback URLs match the `responses` row (live interviews). */
+  id: z.string().uuid().optional(),
   questionId: z.string().min(1),
   questionText: z.string(),
   questionType: z.string(),
@@ -83,6 +101,18 @@ export const generateCvQuestionsBodySchema = z.object({
 
 export type GenerateCvQuestionsBody = z.infer<typeof generateCvQuestionsBodySchema>
 
+export const cvQuestionTaxonomySchema = z.enum([
+  'experience_deep_dive',
+  'ownership_contribution',
+  'credibility_challenge',
+  'quantified_impact',
+  'commercial_judgement',
+  'technical_project_depth',
+  'motivation_narrative',
+  'cv_inconsistency',
+  'strongest_bullet_stress',
+])
+
 /** LLM output for /api/generate-cv-questions — validated before returning to client */
 export const cvGeneratedQuestionSchema = z.object({
   id: z.string().min(1),
@@ -97,6 +127,10 @@ export const cvGeneratedQuestionSchema = z.object({
   segue: z.string().nullable().optional(),
   prepTime: z.coerce.number().int().min(5).max(600).optional().default(30),
   answerTime: z.coerce.number().int().min(30).max(900).optional().default(120),
+  cvProbeKind: cvQuestionTaxonomySchema.optional(),
+  whyAsked: z.string().nullable().optional(),
+  targetLabel: z.string().nullable().optional(),
+  roundStyle: z.enum(['first', 'final']).nullable().optional(),
 })
 
 export const cvQuestionsArraySchema = z.array(cvGeneratedQuestionSchema).min(1).max(25)
@@ -116,4 +150,21 @@ export const uploadVideoBodySchema = z.object({
 /** POST /api/video-url */
 export const videoUrlBodySchema = z.object({
   videoKey: z.string().min(1).max(500),
+})
+
+/** POST /api/cv-data — full parsed CV payload (validated loosely; server maps to columns). */
+export const cvDataUpsertSchema = z
+  .object({
+    name: z.string(),
+    uploadedAt: z.string(),
+  })
+  .passthrough()
+
+/** POST /api/drill-result */
+export const drillResultBodySchema = z.object({
+  weakSpot: z.string().min(1),
+  questionsCompleted: z.coerce.number().int().min(0),
+  avgScore: z.coerce.number(),
+  previousAvg: z.coerce.number(),
+  improvement: z.coerce.number(),
 })

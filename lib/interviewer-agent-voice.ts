@@ -13,11 +13,11 @@ export type AgentVoiceBank = {
 export type AgentCategoryCoda = Partial<Record<Question['category'], string[]>>
 
 const IB_TECH_LIVE = [
-  'Alright — I am not after a textbook. Walk me through this like you would on the desk.',
-  'Good. Precision matters here — show me the mechanics, not the buzzwords.',
-  'Let us stay tight on the numbers and the linkage between the statements.',
-  'Thanks for joining. I want to see how you build this from first principles.',
-  'Okay — take your time, but I need to see the full logic, not a headline.',
+  'Walk me through it — desk style, not the textbook.',
+  'Be specific. I care about mechanics, not buzzwords.',
+  'Stay tight on numbers and how the statements link.',
+  'Show me the full logic — I need more than a headline.',
+  'Why does that move the answer?',
 ]
 
 const IB_TECH_CODA: string[] = [

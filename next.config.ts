@@ -8,13 +8,6 @@ const nextConfig: NextConfig = {
     '@tensorflow/tfjs-converter',
     '@tensorflow-models/face-landmarks-detection',
   ],
-  webpack: (config) => {
-    config.externals = config.externals || []
-    if (Array.isArray(config.externals)) {
-      config.externals.push({ canvas: 'canvas' })
-    }
-    return config
-  },
 }
 
 export default nextConfig

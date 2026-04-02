@@ -3,8 +3,12 @@
 @tailwind utilities;
 
 :root {
-  --background: #FFFDF5;
-  --foreground: #1E293B;
+  --background: #f4f6f9;
+  --foreground: #0f172a;
+  --accent: #1a2f45;
+  --steel: #5b7a9c;
+  /** Editorial highlighter — use sparingly (hero, rare callouts) */
+  --content-highlight: #f1e4a6;
 }
 
 * {
@@ -28,8 +32,8 @@ h1, h2, h3, h4, .font-heading {
 }
 
 ::selection {
-  background: rgba(139, 92, 246, 0.2);
-  color: #1E293B;
+  background: rgba(91, 122, 156, 0.22);
+  color: #0f172a;
 }
 
 video.mirrored {
@@ -42,14 +46,14 @@ video.mirrored {
 
 .dot-pattern {
   background-image: radial-gradient(circle, #cbd5e1 1px, transparent 1px);
-  background-size: 20px 20px;
+  background-size: 24px 24px;
 }
 
-/* Shared “studio” cards — matches landing (border-2 + pop shadow) */
+/* Shared cards — navy pop shadow */
 .panel {
-  border: 2px solid #1e293b;
+  border: 2px solid #0f172a;
   background: #ffffff;
-  box-shadow: 4px 4px 0px 0px #1e293b;
+  box-shadow: 4px 4px 0px 0px #0f172a;
   border-radius: 1.25rem;
 }
 
@@ -58,19 +62,19 @@ video.mirrored {
 }
 
 .btn-pop:hover {
-  transform: translate(-2px, -2px);
-  box-shadow: 6px 6px 0px 0px #1E293B;
+  transform: translateY(-1px);
+  box-shadow: 0 10px 25px rgba(15, 23, 42, 0.08);
 }
 
 .btn-pop:active {
-  transform: translate(2px, 2px);
-  box-shadow: 2px 2px 0px 0px #1E293B;
+  transform: translateY(0);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
 }
 
 ::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-track { background: #F1F5F9; }
-::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: #94A3B8; }
+::-webkit-scrollbar-track { background: #e8edf2; }
+::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
 
 @media (prefers-reduced-motion: reduce) {
   .btn-pop, .btn-pop:hover, .btn-pop:active {
@@ -82,3 +86,24 @@ video.mirrored {
   }
 }
 
+/* ── Long-form & memo-style readability ───────────────────────────── */
+.content-memo {
+  @apply text-[15px] leading-[1.7] text-foreground sm:text-base text-pretty;
+}
+
+.content-memo-tight {
+  @apply text-sm leading-[1.65] text-muted-fg;
+}
+
+/* Filler-word marks inside transcript HTML (dangerouslySetInnerHTML) */
+.transcript-filler-mark {
+  @apply rounded px-0.5 font-medium text-foreground not-italic;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  background: rgba(139, 115, 85, 0.14);
+}
+
+/* Key point row — feedback / mock results */
+.key-point-row {
+  @apply flex items-start gap-2.5 rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-sm leading-snug text-foreground;
+}

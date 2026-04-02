@@ -30,13 +30,13 @@ export function AppPageShell({
   return (
     <div
       className={clsx(
-        'relative mx-auto min-h-[calc(100dvh-4rem)] px-4 py-10 sm:py-12',
+        'relative mx-auto min-h-[calc(100dvh-4rem)] px-4 py-8 sm:py-10',
         maxWidths[maxWidth],
         className
       )}
     >
       {withPattern && (
-        <div className="pointer-events-none absolute inset-0 -z-10 dot-pattern opacity-[0.35]" aria-hidden />
+        <div className="pointer-events-none absolute inset-0 -z-10 dot-pattern opacity-10" aria-hidden />
       )}
       {children}
     </div>

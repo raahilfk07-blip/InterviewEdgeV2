@@ -1,9 +1,14 @@
+import { getInterviewerVoice, type InterviewerVoice } from '@/lib/agent-interviewer-voice'
+
 export interface Agent {
   id: string
   name: string
   type: string
   category: string
+  /** Long-form evaluator persona — used for written debrief / coach mode, not live TTS lines */
   persona: string
+  /** Live-room interviewer stance (tone, probes, pressure) — merged via getAgent() */
+  interviewerVoice?: InterviewerVoice
   scoringRubric: {
     content: string
     structure: string
@@ -497,15 +502,16 @@ export function getAgent(type: string, category: string): Agent {
   const exact = AGENTS.find(
     (a) => a.type.toLowerCase() === type.toLowerCase() && a.category.toLowerCase() === category.toLowerCase()
   )
-  if (exact) return exact
+  if (exact) return { ...exact, interviewerVoice: getInterviewerVoice(exact.id) }
 
   const typeDefault = AGENTS.find(
     (a) => a.type.toLowerCase() === type.toLowerCase() && a.category === 'Technical'
   )
-  if (typeDefault) return typeDefault
+  if (typeDefault) return { ...typeDefault, interviewerVoice: getInterviewerVoice(typeDefault.id) }
 
   const anyType = AGENTS.find((a) => a.type.toLowerCase() === type.toLowerCase())
-  if (anyType) return anyType
+  if (anyType) return { ...anyType, interviewerVoice: getInterviewerVoice(anyType.id) }
 
-  return AGENTS[0]
+  const fallback = AGENTS[0]
+  return { ...fallback, interviewerVoice: getInterviewerVoice(fallback.id) }
 }

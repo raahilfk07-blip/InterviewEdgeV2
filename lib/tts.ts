@@ -13,8 +13,23 @@ export interface TTSOptions {
   onError?: (error: string) => void
 }
 
+async function readErrorText(res: Response): Promise<string> {
+  const ct = res.headers.get('content-type') ?? ''
+  try {
+    if (ct.includes('application/json')) {
+      const data = (await res.json()) as { error?: string; message?: string }
+      return data.error || data.message || `HTTP ${res.status}`
+    }
+    const text = await res.text()
+    return text.trim() || `HTTP ${res.status}`
+  } catch {
+    return `HTTP ${res.status}`
+  }
+}
+
 const audioCache = new Map<string, string>()
 let currentAudio: HTMLAudioElement | null = null
+const MAX_CACHE_ITEMS = 20
 
 export function speak(options: TTSOptions): () => void {
   const { text, voiceId, preferProvider = false, rate = 0.92, onStart, onEnd, onError } = options
@@ -29,7 +44,6 @@ export function speak(options: TTSOptions): () => void {
   }
 
   let cancelled = false
-  onStart?.()
 
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 5000)
@@ -44,20 +58,22 @@ export function speak(options: TTSOptions): () => void {
       clearTimeout(timeout)
       if (cancelled) return
       if (!res.ok) {
-        let detail = `TTS API returned ${res.status}`
-        try {
-          const body = (await res.json()) as { error?: string }
-          if (body?.error) detail = `${detail}: ${body.error}`
-        } catch {
-          /* ignore */
-        }
+        const detail = await readErrorText(res)
         throw new Error(detail)
       }
       const blob = await res.blob()
       const url = URL.createObjectURL(blob)
+      if (!audioCache.has(cacheKey) && audioCache.size >= MAX_CACHE_ITEMS) {
+        const oldestKey = audioCache.keys().next().value as string | undefined
+        if (oldestKey) {
+          const oldUrl = audioCache.get(oldestKey)
+          if (oldUrl) URL.revokeObjectURL(oldUrl)
+          audioCache.delete(oldestKey)
+        }
+      }
       audioCache.set(cacheKey, url)
       if (cancelled) { onEnd?.(); return }
-      playAudioUrl(url, undefined, onEnd, onError)
+      playAudioUrl(url, onStart, onEnd, onError)
     })
     .catch((err) => {
       clearTimeout(timeout)
@@ -69,11 +85,12 @@ export function speak(options: TTSOptions): () => void {
       }
       onError?.('ElevenLabs unavailable. Using browser fallback voice.')
       console.warn('[TTS] ElevenLabs failed, falling back to browser:', err.message)
-      fallbackBrowserTTS(text, rate, undefined, onEnd, onError)
+      fallbackBrowserTTS(text, rate, onStart, onEnd, onError)
     })
 
   return () => {
     cancelled = true
+    controller.abort()
     stop()
   }
 }

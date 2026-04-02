@@ -17,25 +17,52 @@ import {
   type CVExperience,
   type CVProject,
   type CVScreening,
+  type CVRoleScreenMemo,
+  type CVParseQuality,
 } from '@/lib/cv-store'
+import { clearCVQuestions, clearCVMockQueue } from '@/lib/cv-questions-store'
+import type { InterviewType } from '@/lib/types'
+import type { CVBulletInsight } from '@/lib/cv-store'
 import { AppPageShell } from '@/components/AppPageShell'
-import { fetchWithRetry } from '@/lib/api-client'
+import { fetchWithRetry, readJsonResponse } from '@/lib/api-client'
+import { useUser } from '@/hooks/useUser'
+import { memo, callout } from '@/lib/content-emphasis'
 
 type PageState = 'checking' | 'empty' | 'uploading' | 'loaded' | 'error'
 
+const MEMO_TRACKS: { value: InterviewType; label: string; short: string }[] = [
+  { value: 'IB', label: 'Investment Banking', short: 'IB' },
+  { value: 'PE', label: 'Private Equity', short: 'PE' },
+  { value: 'AM', label: 'Asset Management', short: 'AM' },
+  { value: 'HF', label: 'Hedge Fund', short: 'HF' },
+  { value: 'Consulting', label: 'Consulting', short: 'Cons' },
+]
+
+const PROJECT_TIER_STYLES: Record<string, string> = {
+  standout: 'bg-accent/15 text-accent border-accent/30',
+  solid: 'bg-steel/10 text-steel border-steel/25',
+  thin: 'bg-warning/10 text-warning border-warning/25',
+  superficial: 'bg-muted text-muted-fg border-border',
+}
+
 const EXPERIENCE_TYPE_COLORS: Record<string, string> = {
-  'Investment Banking': 'text-primary-light bg-primary/10 border-primary/20',
-  'Private Equity': 'text-amber-400 bg-amber-400/10 border-amber-400/20',
-  'Asset Management': 'text-success bg-success/10 border-success/20',
-  'Hedge Fund': 'text-cyan-400 bg-cyan-400/10 border-cyan-400/20',
-  'Consulting': 'text-purple-400 bg-purple-400/10 border-purple-400/20',
-  'Law': 'text-slate-700 bg-slate-200/80 border-slate-400/40',
-  'default': 'text-slate-700 bg-muted border-border',
+  'Investment Banking': 'text-foreground bg-muted border-border',
+  'Private Equity': 'text-primary-light bg-primary/8 border-primary/15',
+  'Asset Management': 'text-steel bg-steel/10 border-steel/25',
+  'Hedge Fund': 'text-primary-light bg-surface border-border',
+  'Consulting': 'text-steel-light bg-steel/8 border-steel/20',
+  'Law': 'text-muted-fg bg-muted border-border',
+  'default': 'text-muted-fg bg-muted border-border',
+}
+
+function insightForIndex(insights: CVBulletInsight[] | undefined, i: number) {
+  return insights?.find((x) => x.bulletIndex === i)
 }
 
 function ExperienceCard({ exp }: { exp: CVExperience }) {
   const [open, setOpen] = useState(false)
   const typeColor = EXPERIENCE_TYPE_COLORS[exp.type] || EXPERIENCE_TYPE_COLORS.default
+  const sig = exp.experienceSignal
   return (
     <div className={clsx(
       'rounded-2xl border-2 border-foreground/20 bg-card shadow-soft transition-all',
@@ -52,7 +79,7 @@ function ExperienceCard({ exp }: { exp: CVExperience }) {
           <div className="flex flex-wrap items-center gap-2 mb-1">
             <span className="font-bold text-foreground">{exp.role}</span>
             {exp.interviewable && (
-              <span className="rounded-full bg-success/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-widest text-success">
+              <span className="rounded-full bg-steel/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-widest text-steel">
                 Interviewable
               </span>
             )}
@@ -62,12 +89,20 @@ function ExperienceCard({ exp }: { exp: CVExperience }) {
             <span className="text-slate-500">·</span>
             <span className="text-slate-600">{exp.startDate} — {exp.endDate}</span>
           </div>
-          <span className={clsx(
+            <span className={clsx(
             'mt-1.5 inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold',
             typeColor
           )}>
             {exp.type}
           </span>
+          {sig && (
+            <span className="mt-1.5 ml-1 inline-block rounded-full border border-border bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-fg">
+              {sig === 'anchor' ? 'Anchor role' : sig === 'solid' ? 'Solid' : 'Thin signal'}
+            </span>
+          )}
+          {exp.dateOverlapNote && (
+            <span className="mt-1.5 block text-[11px] text-warning">{exp.dateOverlapNote}</span>
+          )}
         </div>
         {open ? (
           <ChevronUp className="h-4 w-4 flex-shrink-0 text-slate-500 mt-1" />
@@ -79,13 +114,41 @@ function ExperienceCard({ exp }: { exp: CVExperience }) {
       {open && (
         <div className="border-t border-border px-4 pb-4 pt-3">
           {exp.bullets.length > 0 && (
-            <ul className="mb-3 space-y-1.5">
-              {exp.bullets.map((b, i) => (
-                <li key={i} className="flex gap-2 text-sm text-slate-700">
-                  <span className="mt-1.5 h-1 w-1 flex-shrink-0 rounded-full bg-slate-500" />
-                  {b}
-                </li>
-              ))}
+            <ul className="mb-3 space-y-3">
+              {exp.bullets.map((b, i) => {
+                const ins = insightForIndex(exp.bulletInsights, i)
+                return (
+                  <li key={i} className="text-sm leading-relaxed text-foreground">
+                    <div className="flex gap-2.5">
+                      <span className="mt-2 h-1 w-1 flex-shrink-0 rounded-full bg-steel/70" aria-hidden />
+                      <span>{b}</span>
+                    </div>
+                    {ins && (
+                      <div className="ml-4 mt-1.5 flex flex-wrap gap-1.5 text-[11px] text-muted-fg">
+                        {ins.hasQuant && (
+                          <span className="rounded bg-steel/10 px-1.5 py-0.5 font-medium text-steel">Quant</span>
+                        )}
+                        {ins.vagueOrThin && (
+                          <span className="rounded bg-warning/10 px-1.5 py-0.5 font-medium text-warning">Verify</span>
+                        )}
+                        <span
+                          className={clsx(
+                            'rounded px-1.5 py-0.5 font-medium',
+                            ins.signal === 'high' && 'bg-steel/10 text-steel',
+                            ins.signal === 'medium' && 'bg-muted text-muted-fg',
+                            ins.signal === 'low' && 'bg-muted/80 text-muted-fg'
+                          )}
+                        >
+                          Signal: {ins.signal}
+                        </span>
+                        {ins.pressurePoint && (
+                          <span className="text-foreground">Probe: {ins.pressurePoint}</span>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
             </ul>
           )}
           {exp.skills.length > 0 && (
@@ -105,6 +168,9 @@ function ExperienceCard({ exp }: { exp: CVExperience }) {
 
 function ProjectCard({ proj }: { proj: CVProject }) {
   const [open, setOpen] = useState(false)
+  const sig = proj.interviewSignal
+  const tierStyle =
+    sig?.tier && PROJECT_TIER_STYLES[sig.tier] ? PROJECT_TIER_STYLES[sig.tier] : PROJECT_TIER_STYLES.solid
   return (
     <div className="rounded-2xl border-2 border-foreground/20 bg-card shadow-soft transition-all">
       <button
@@ -116,7 +182,22 @@ function ProjectCard({ proj }: { proj: CVProject }) {
           <FolderKanban className="h-4 w-4 text-accent" />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="mb-1 font-bold text-foreground">{proj.name}</div>
+          <div className="mb-1 flex flex-wrap items-center gap-2">
+            <span className="font-bold text-foreground">{proj.name}</span>
+            {sig?.tier && (
+              <span
+                className={clsx(
+                  'rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide',
+                  tierStyle
+                )}
+              >
+                {sig.tier}
+              </span>
+            )}
+          </div>
+          {sig?.oneLine && (
+            <p className="mb-1.5 text-xs leading-snug text-muted-fg">{sig.oneLine}</p>
+          )}
           <div className="text-sm text-slate-600">
             {proj.kind}
             {proj.orgOrCourse ? ` · ${proj.orgOrCourse}` : ''}
@@ -131,13 +212,42 @@ function ProjectCard({ proj }: { proj: CVProject }) {
       </button>
       {open && (
         <div className="border-t border-border px-4 pb-4 pt-2">
-          {proj.context && <p className="mb-3 text-sm text-slate-700">{proj.context}</p>}
+          {sig?.impresses && (
+            <p className="mb-2 text-sm text-steel">
+              <span className="font-semibold text-foreground">Strong: </span>
+              {sig.impresses}
+            </p>
+          )}
+          {sig?.thinOrRisky && (
+            <p className="mb-2 text-sm text-warning">
+              <span className="font-semibold text-foreground">Thin / verify: </span>
+              {sig.thinOrRisky}
+            </p>
+          )}
+          {sig?.independentThinking && (
+            <p className="mb-3 text-sm text-muted-fg">
+              <span className="font-semibold text-foreground">Independent thinking: </span>
+              {sig.independentThinking}
+            </p>
+          )}
+          {sig?.stressTests && sig.stressTests.length > 0 && (
+            <ul className="mb-3 space-y-1 rounded-lg border border-border bg-muted/40 p-3 text-xs text-foreground">
+              <li className={`${memo.kicker} mb-3 text-muted-fg`}>Stress-test in interview</li>
+              {sig.stressTests.map((t, i) => (
+                <li key={i} className="flex gap-2 leading-relaxed">
+                  <span className="mt-1.5 h-1 w-1 flex-shrink-0 rounded-full bg-steel/70" aria-hidden />
+                  {t}
+                </li>
+              ))}
+            </ul>
+          )}
+          {proj.context && <p className="mb-3 text-sm leading-relaxed text-foreground">{proj.context}</p>}
           {proj.bullets.length > 0 && (
-            <ul className="mb-3 space-y-1.5">
+            <ul className="mb-3 space-y-2">
               {proj.bullets.map((b, i) => (
-                <li key={i} className="flex gap-2 text-sm text-slate-700">
-                  <span className="mt-1.5 h-1 w-1 flex-shrink-0 rounded-full bg-slate-500" />
-                  {b}
+                <li key={i} className="flex gap-2.5 text-sm leading-relaxed text-foreground">
+                  <span className="mt-2 h-1 w-1 flex-shrink-0 rounded-full bg-steel/70" aria-hidden />
+                  <span>{b}</span>
                 </li>
               ))}
             </ul>
@@ -155,43 +265,439 @@ function ProjectCard({ proj }: { proj: CVProject }) {
   )
 }
 
-function ScreeningPanel({ screening }: { screening: CVScreening }) {
+function MemoList({ items, icon }: { items: string[]; icon: 'dot' | 'arrow' }) {
+  if (items.length === 0) return null
   return (
-    <div className="mb-8 rounded-2xl border-2 border-foreground bg-card p-5 shadow-pop">
-      <div className="mb-3 flex items-center gap-2">
-        <ClipboardList className="h-5 w-5 text-accent" />
-        <h2 className="font-heading text-sm font-bold uppercase tracking-widest text-muted-fg">
-          Firm-style screen
-        </h2>
+    <ul className="space-y-2.5">
+      {items.map((s, i) => (
+        <li key={`${i}-${s.slice(0, 48)}`} className="flex gap-2.5 text-sm leading-relaxed text-foreground">
+          {icon === 'dot' ? (
+            <span className="mt-2 h-1 w-1 flex-shrink-0 rounded-full bg-steel" aria-hidden />
+          ) : (
+            <span className="mt-1.5 font-semibold text-warning" aria-hidden>
+              →
+            </span>
+          )}
+          <span>{s}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function RoleMemoSection({ memo: m }: { memo: CVRoleScreenMemo }) {
+  return (
+    <div className="space-y-4 rounded-xl border border-border bg-muted/30 p-4">
+      <div>
+        <p className={`${memo.kicker} mb-2 text-muted-fg`}>{m.screenLabel}</p>
+        <p className={`${memo.body} text-foreground`}>{m.narrative}</p>
       </div>
-      <p className="mb-4 text-sm leading-relaxed text-slate-800">{screening.oneLineSummary}</p>
-      {screening.candidateArchetype && (
-        <p className="mb-4 text-xs font-semibold uppercase tracking-wide text-slate-500">
-          {screening.candidateArchetype}
-        </p>
+      {m.weightedSignals.length > 0 && (
+        <div>
+          <p className={`${memo.kicker} mb-2 text-steel`}>This track weights</p>
+          <MemoList items={m.weightedSignals} icon="dot" />
+        </div>
       )}
-      <div className="grid gap-4 sm:grid-cols-2">
-        {screening.strengths.length > 0 && (
-          <div>
-            <p className="mb-2 text-xs font-bold text-success">Strengths</p>
-            <ul className="space-y-1 text-sm text-slate-700">
-              {screening.strengths.map((s) => (
-                <li key={s}>· {s}</li>
-              ))}
-            </ul>
+      {m.trackConcerns.length > 0 && (
+        <div>
+          <p className={`${memo.kicker} mb-2 text-warning`}>Track concerns</p>
+          <MemoList items={m.trackConcerns} icon="arrow" />
+        </div>
+      )}
+      {m.firstRoundPriorities.length > 0 && (
+        <div>
+          <p className={`${memo.kicker} mb-2 text-accent`}>First-round priorities</p>
+          <MemoList items={m.firstRoundPriorities} icon="dot" />
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ScreeningPanel({
+  screening,
+  parseQuality,
+}: {
+  screening: CVScreening
+  parseQuality?: CVParseQuality | null
+}) {
+  const [track, setTrack] = useState<InterviewType>('IB')
+  const roleMemo = screening.roleMemos?.[track]
+  const signalList =
+    screening.strongestSignals.length > 0 ? screening.strongestSignals : screening.strengths
+  const hasFiv =
+    screening.explicitFacts.length > 0 ||
+    screening.reasonableInferences.length > 0 ||
+    screening.verificationPoints.length > 0
+
+  const hasExec =
+    screening.overallProfile ||
+    screening.firstImpressionHiringRead ||
+    screening.trajectoryStrength ||
+    screening.overclaimRisk
+  const hasPressureBlock =
+    (screening.selectiveFirmObjections?.length ?? 0) > 0 ||
+    (screening.interviewPressurePoints?.length ?? 0) > 0 ||
+    (screening.scepticalInterviewerWorries?.length ?? 0) > 0
+  const hasAngles =
+    (screening.anglesToLeanInto?.length ?? 0) > 0 || (screening.areasToDefend?.length ?? 0) > 0
+  const hasPrepHooks =
+    (screening.topInterviewStories?.length ?? 0) > 0 ||
+    (screening.bulletsProbingRisk?.length ?? 0) > 0 ||
+    (screening.whereNeedNumbers?.length ?? 0) > 0 ||
+    screening.mostDefensibleExperience ||
+    screening.leastConvincingLine ||
+    screening.narrativeStrengthNote ||
+    screening.differentiationNote
+
+  return (
+    <div className="mb-8 rounded-2xl border-2 border-foreground bg-card p-5 shadow-pop sm:p-6">
+      {parseQuality && parseQuality.confidence !== 'high' && (
+        <div
+          className={clsx(
+            'mb-4 rounded-xl border px-4 py-3 text-sm',
+            parseQuality.confidence === 'low'
+              ? 'border-warning/40 bg-warning/10 text-foreground'
+              : 'border-border bg-muted/60 text-foreground'
+          )}
+        >
+          <p className={`${memo.kicker} mb-1 text-muted-fg`}>
+            Extraction confidence: {parseQuality.confidence}
+          </p>
+          {parseQuality.note && <p className="leading-relaxed">{parseQuality.note}</p>}
+        </div>
+      )}
+
+      <div className="mb-4 flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <div className="mb-2 flex items-center gap-2">
+            <ClipboardList className="h-5 w-5 text-accent" aria-hidden />
+            <h2 className="font-heading text-sm font-bold uppercase tracking-widest text-muted-fg">
+              Screening memo
+            </h2>
+          </div>
+          <p className="text-xs text-muted-fg">
+            First-pass notes — facts, inferences, and what to verify in interview.
+          </p>
+        </div>
+        <div className="flex flex-col items-start gap-2 sm:items-end">
+          {screening.candidateArchetype && (
+            <span className="inline-flex w-fit rounded-full border border-steel/25 bg-steel/5 px-3 py-1 text-xs font-semibold text-steel">
+              {screening.candidateArchetype}
+            </span>
+          )}
+          {screening.interviewReadiness && screening.interviewReadiness.level && (
+            <span
+              className="inline-flex w-fit rounded-full border border-foreground/20 bg-muted px-3 py-1 text-[11px] font-semibold text-foreground"
+              title={screening.interviewReadiness.rationale}
+            >
+              Readiness: {screening.interviewReadiness.level}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <p className={`${memo.body} mb-4 max-w-prose border-l-2 border-steel/30 pl-4`}>{screening.oneLineSummary}</p>
+
+      {hasExec && (
+        <div className="mb-6 grid gap-4 lg:grid-cols-2">
+          {screening.overallProfile && (
+            <div className={callout.neutral}>
+              <p className={`${memo.kicker} mb-2 text-foreground`}>Overall profile</p>
+              <p className={`${memo.body} text-foreground`}>{screening.overallProfile}</p>
+            </div>
+          )}
+          {screening.firstImpressionHiringRead && (
+            <div className={callout.neutral}>
+              <p className={`${memo.kicker} mb-2 text-muted-fg`}>First-pass hiring read</p>
+              <p className={`${memo.body} text-foreground`}>{screening.firstImpressionHiringRead}</p>
+            </div>
+          )}
+          {screening.trajectoryStrength && (
+            <div className={callout.neutral}>
+              <p className={`${memo.kicker} mb-2 text-steel`}>Trajectory</p>
+              <p className={`${memo.body} text-foreground`}>{screening.trajectoryStrength}</p>
+            </div>
+          )}
+          {screening.overclaimRisk && (
+            <div className={callout.caution}>
+              <p className={`${memo.kicker} mb-2 text-warning`}>Overclaim / evidence risk</p>
+              <p className={`${memo.body} text-foreground`}>{screening.overclaimRisk}</p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {screening.interviewReadiness?.rationale && (
+        <p className={`${memo.bodySecondary} mb-6 max-w-prose`}>{screening.interviewReadiness.rationale}</p>
+      )}
+
+      {(screening.biggestInterviewRisk ||
+        screening.mostDifferentiatedAsset ||
+        screening.weakestClaimToProbe ||
+        screening.strongestBullet) && (
+        <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {screening.mostDifferentiatedAsset && (
+            <div className={callout.positive}>
+              <p className={`${memo.kicker} mb-2 text-steel`}>Differentiated asset</p>
+              <p className="text-sm leading-relaxed text-foreground">{screening.mostDifferentiatedAsset}</p>
+            </div>
+          )}
+          {screening.biggestInterviewRisk && (
+            <div className={callout.caution}>
+              <p className={`${memo.kicker} mb-2 text-warning`}>Biggest interview risk</p>
+              <p className="text-sm leading-relaxed text-foreground">{screening.biggestInterviewRisk}</p>
+            </div>
+          )}
+          {screening.strongestBullet && (
+            <div className={callout.neutral}>
+              <p className={`${memo.kicker} mb-2 text-muted-fg`}>Strongest bullet</p>
+              <p className="text-sm leading-relaxed text-foreground">{screening.strongestBullet}</p>
+            </div>
+          )}
+          {screening.weakestClaimToProbe && (
+            <div className={callout.caution}>
+              <p className={`${memo.kicker} mb-2 text-warning`}>Weakest claim</p>
+              <p className="text-sm leading-relaxed text-foreground">{screening.weakestClaimToProbe}</p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {screening.evidenceStrengthNote && (
+        <div className={`${callout.neutral} mb-6`}>
+          <p className={`${memo.kicker} mb-2 text-muted-fg`}>Evidence strength</p>
+          <p className="text-sm leading-relaxed text-foreground">{screening.evidenceStrengthNote}</p>
+        </div>
+      )}
+
+      {(screening.unusuallyStrong || screening.inflatedThinUnderEvidenced) && (
+        <div className="mb-6 grid gap-3 sm:grid-cols-2">
+          {screening.unusuallyStrong && (
+            <div className={callout.positive}>
+              <p className={`${memo.kicker} mb-2 text-steel`}>Unusually strong on paper</p>
+              <p className="text-sm leading-relaxed text-foreground">{screening.unusuallyStrong}</p>
+            </div>
+          )}
+          {screening.inflatedThinUnderEvidenced && (
+            <div className={callout.caution}>
+              <p className={`${memo.kicker} mb-2 text-warning`}>Thin, inflated, or under-evidenced</p>
+              <p className="text-sm leading-relaxed text-foreground">{screening.inflatedThinUnderEvidenced}</p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {hasPressureBlock && (
+        <div className="mb-6 grid gap-4 lg:grid-cols-3">
+          {(screening.selectiveFirmObjections?.length ?? 0) > 0 && (
+            <div className="rounded-xl border border-border bg-card p-4">
+              <p className={`${memo.kicker} mb-3 text-warning`}>Selective-firm objections</p>
+              <MemoList items={screening.selectiveFirmObjections ?? []} icon="arrow" />
+            </div>
+          )}
+          {(screening.interviewPressurePoints?.length ?? 0) > 0 && (
+            <div className="rounded-xl border border-border bg-card p-4">
+              <p className={`${memo.kicker} mb-3 text-foreground`}>Interview pressure points</p>
+              <MemoList items={screening.interviewPressurePoints ?? []} icon="arrow" />
+            </div>
+          )}
+          {(screening.scepticalInterviewerWorries?.length ?? 0) > 0 && (
+            <div className="rounded-xl border border-border bg-card p-4">
+              <p className={`${memo.kicker} mb-3 text-muted-fg`}>Sceptical interviewer worries</p>
+              <MemoList items={screening.scepticalInterviewerWorries ?? []} icon="arrow" />
+            </div>
+          )}
+        </div>
+      )}
+
+      {hasAngles && (
+        <div className="mb-6 grid gap-4 sm:grid-cols-2">
+          {(screening.anglesToLeanInto?.length ?? 0) > 0 && (
+            <div className={callout.positive}>
+              <p className={`${memo.kicker} mb-3 text-steel`}>Strongest angles to lean into</p>
+              <MemoList items={screening.anglesToLeanInto ?? []} icon="dot" />
+            </div>
+          )}
+          {(screening.areasToDefend?.length ?? 0) > 0 && (
+            <div className={callout.caution}>
+              <p className={`${memo.kicker} mb-3 text-warning`}>Weakest areas to defend</p>
+              <MemoList items={screening.areasToDefend ?? []} icon="arrow" />
+            </div>
+          )}
+        </div>
+      )}
+
+      {hasPrepHooks && (
+        <div className="mb-6 rounded-2xl border border-steel/20 bg-steel/[0.04] p-5">
+          <p className={`${memo.kicker} mb-4 text-steel`}>Interview prep hooks</p>
+          <div className="grid gap-4 lg:grid-cols-2">
+            {(screening.topInterviewStories?.length ?? 0) > 0 && (
+              <div>
+                <p className={`${memo.kicker} mb-2 text-muted-fg`}>Strongest 3 stories on your CV</p>
+                <ol className="list-decimal space-y-2 pl-4 text-sm leading-relaxed text-foreground">
+                  {(screening.topInterviewStories ?? []).map((t, i) => (
+                    <li key={`${i}-${t.slice(0, 24)}`}>{t}</li>
+                  ))}
+                </ol>
+              </div>
+            )}
+            {(screening.bulletsProbingRisk?.length ?? 0) > 0 && (
+              <div>
+                <p className={`${memo.kicker} mb-2 text-warning`}>Lines most likely to attract probing</p>
+                <MemoList items={screening.bulletsProbingRisk ?? []} icon="arrow" />
+              </div>
+            )}
+            {(screening.whereNeedNumbers?.length ?? 0) > 0 && (
+              <div>
+                <p className={`${memo.kicker} mb-2 text-muted-fg`}>Where you need numbers</p>
+                <MemoList items={screening.whereNeedNumbers ?? []} icon="dot" />
+              </div>
+            )}
+            {(screening.mostDefensibleExperience || screening.leastConvincingLine) && (
+              <div className="space-y-3">
+                {screening.mostDefensibleExperience && (
+                  <div className={callout.positive}>
+                    <p className={`${memo.kicker} mb-2 text-steel`}>Most defensible experience</p>
+                    <p className="text-sm text-foreground">{screening.mostDefensibleExperience}</p>
+                  </div>
+                )}
+                {screening.leastConvincingLine && (
+                  <div className={callout.caution}>
+                    <p className={`${memo.kicker} mb-2 text-warning`}>Least convincing line</p>
+                    <p className="text-sm text-foreground">{screening.leastConvincingLine}</p>
+                  </div>
+                )}
+              </div>
+            )}
+            {(screening.narrativeStrengthNote || screening.differentiationNote) && (
+              <div className="space-y-3 lg:col-span-2">
+                {screening.narrativeStrengthNote && (
+                  <p className={`${memo.bodySecondary}`}>
+                    <span className="font-semibold text-foreground">Narrative: </span>
+                    {screening.narrativeStrengthNote}
+                  </p>
+                )}
+                {screening.differentiationNote && (
+                  <p className={`${memo.bodySecondary}`}>
+                    <span className="font-semibold text-foreground">Differentiation: </span>
+                    {screening.differentiationNote}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {hasFiv && (
+        <div className="mb-6 grid gap-3 lg:grid-cols-3">
+          <div className="rounded-xl border border-border bg-card p-4">
+            <p className={`${memo.kicker} mb-3 text-foreground`}>Explicit facts</p>
+            <MemoList items={screening.explicitFacts} icon="dot" />
+            {screening.explicitFacts.length === 0 && (
+              <p className="text-xs text-muted-fg">Re-upload CV for full fact layer.</p>
+            )}
+          </div>
+          <div className="rounded-xl border border-border bg-card p-4">
+            <p className={`${memo.kicker} mb-3 text-steel`}>Reasonable inferences</p>
+            <MemoList items={screening.reasonableInferences} icon="dot" />
+            {screening.reasonableInferences.length === 0 && (
+              <p className="text-xs text-muted-fg">Re-upload CV for inference layer.</p>
+            )}
+          </div>
+          <div className="rounded-xl border border-border bg-card p-4">
+            <p className={`${memo.kicker} mb-3 text-warning`}>Verify / challenge</p>
+            <MemoList items={screening.verificationPoints} icon="arrow" />
+            {screening.verificationPoints.length === 0 && (
+              <p className="text-xs text-muted-fg">Re-upload CV for verification layer.</p>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="mb-6 grid gap-4 sm:grid-cols-2">
+        {signalList.length > 0 && (
+          <div className={callout.positive}>
+            <p className={`${memo.kicker} mb-3 text-steel`}>Strongest signals</p>
+            <MemoList items={signalList} icon="dot" />
           </div>
         )}
         {screening.gapsOrConcerns.length > 0 && (
-          <div>
-            <p className="mb-2 text-xs font-bold text-amber-700">To probe</p>
-            <ul className="space-y-1 text-sm text-slate-700">
-              {screening.gapsOrConcerns.map((s) => (
-                <li key={s}>· {s}</li>
-              ))}
-            </ul>
+          <div className={callout.caution}>
+            <p className={`${memo.kicker} mb-3 text-warning`}>To probe</p>
+            <MemoList items={screening.gapsOrConcerns} icon="arrow" />
           </div>
         )}
       </div>
+
+      <div className="mb-6">
+        <p className={`${memo.kicker} mb-3 text-muted-fg`}>By interview track</p>
+        <p className="mb-3 text-xs text-muted-fg">
+          Same CV — how a screener in each track reads it.
+        </p>
+        <div className="flex flex-wrap gap-1.5">
+          {MEMO_TRACKS.map((t) => (
+            <button
+              key={t.value}
+              type="button"
+              onClick={() => setTrack(t.value)}
+              className={clsx(
+                'rounded-full border px-3 py-1.5 text-xs font-semibold transition',
+                track === t.value
+                  ? 'border-foreground bg-accent/15 text-foreground'
+                  : 'border-border bg-muted/50 text-muted-fg hover:border-foreground/40'
+              )}
+            >
+              {t.short}
+            </button>
+          ))}
+        </div>
+        <div className="mt-4">
+          {roleMemo ? (
+            <RoleMemoSection memo={roleMemo} />
+          ) : (
+            <p className="rounded-xl border border-dashed border-border bg-muted/20 p-4 text-sm text-muted-fg">
+              No role-specific memo for this track yet. Re-upload your CV to refresh screening, or use CV practice
+              — questions still use your {track} track selection.
+            </p>
+          )}
+        </div>
+      </div>
+
+      {(screening.credibilityChecks.length > 0 ||
+        screening.topicsToStressTest.length > 0 ||
+        screening.likelyQuestionThemes.length > 0) && (
+        <div className="mb-6 grid gap-4 sm:grid-cols-3">
+          {screening.credibilityChecks.length > 0 && (
+            <div className="rounded-xl border border-border p-4">
+              <p className={`${memo.kicker} mb-2 text-muted-fg`}>Credibility checks</p>
+              <MemoList items={screening.credibilityChecks} icon="dot" />
+            </div>
+          )}
+          {screening.topicsToStressTest.length > 0 && (
+            <div className="rounded-xl border border-border p-4">
+              <p className={`${memo.kicker} mb-2 text-muted-fg`}>Stress-test topics</p>
+              <MemoList items={screening.topicsToStressTest} icon="dot" />
+            </div>
+          )}
+          {screening.likelyQuestionThemes.length > 0 && (
+            <div className="rounded-xl border border-border p-4 sm:col-span-1">
+              <p className={`${memo.kicker} mb-2 text-muted-fg`}>Likely themes</p>
+              <ul className="flex flex-wrap gap-1.5">
+                {screening.likelyQuestionThemes.map((th, i) => (
+                  <li
+                    key={`${i}-${th.slice(0, 32)}`}
+                    className="rounded-lg border border-steel/20 bg-steel/[0.06] px-2 py-1 text-[11px] font-medium text-foreground"
+                  >
+                    {th}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -290,24 +796,49 @@ function UploadZone({
 
 export default function CVPage() {
   const router = useRouter()
+  const { user, loading: authLoading } = useUser()
   const [state, setState] = useState<PageState>('checking')
   const [cvData, setCVData] = useState<CVData | null>(null)
   const [uploadingMsg, setUploadingMsg] = useState('Reading your CV…')
   const [errorMsg, setErrorMsg] = useState('')
 
   useEffect(() => {
-    const existing = getCV()
-    if (existing) {
-      setCVData(existing)
-      setState('loaded')
-    } else {
-      setState('empty')
+    if (authLoading) return
+
+    async function load() {
+      if (user) {
+        try {
+          const res = await fetch('/api/cv-data')
+          if (res.ok) {
+            const j = (await res.json()) as { cv: CVData | null }
+            if (j.cv) {
+              saveCV(j.cv, user.id)
+              setCVData(j.cv)
+              setState('loaded')
+              return
+            }
+          }
+        } catch {
+          /* fall through to local */
+        }
+      }
+
+      const existing = getCV(user?.id ?? null)
+      if (existing) {
+        setCVData(existing)
+        setState('loaded')
+      } else {
+        setState('empty')
+      }
     }
-  }, [])
+
+    void load()
+  }, [authLoading, user])
 
   const handleFile = useCallback(async (file: File) => {
     setState('uploading')
     setUploadingMsg('Reading your CV…')
+    setErrorMsg('')
 
     const timer = setTimeout(() => setUploadingMsg('Extracting your experiences…'), 2500)
 
@@ -317,14 +848,21 @@ export default function CVPage() {
       const res = await fetchWithRetry('/api/parse-cv', { method: 'POST', body: formData }, 2, 120_000)
       clearTimeout(timer)
 
-      if (!res.ok) {
-        const { error } = await res.json()
-        throw new Error(error || 'Upload failed')
-      }
-
-      const parsed = await res.json()
+      const parsed = await readJsonResponse<CVData>(res)
       const cv = normalizeCVData({ ...parsed, uploadedAt: new Date().toISOString() })
-      saveCV(cv)
+      clearCVQuestions(user?.id ?? null)
+      clearCVMockQueue(user?.id ?? null)
+      saveCV(cv, user?.id ?? null)
+      if (user) {
+        const sync = await fetch('/api/cv-data', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cv),
+        })
+        if (!sync.ok) {
+          setErrorMsg('CV was parsed but could not be saved to your account. It is stored on this device only.')
+        }
+      }
       setCVData(cv)
       setState('loaded')
     } catch (err) {
@@ -332,16 +870,21 @@ export default function CVPage() {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to process CV')
       setState('error')
     }
-  }, [])
+  }, [user])
 
-  function handleDelete() {
+  async function handleDelete() {
     if (!confirm('Remove your CV data? This cannot be undone.')) return
-    clearCV()
+    clearCVQuestions(user?.id ?? null)
+    clearCVMockQueue(user?.id ?? null)
+    clearCV(user?.id ?? null)
+    if (user) {
+      await fetch('/api/cv-data', { method: 'DELETE' })
+    }
     setCVData(null)
     setState('empty')
   }
 
-  if (state === 'checking') {
+  if (state === 'checking' || authLoading) {
     return (
       <AppPageShell maxWidth="lg" className="flex min-h-[50vh] items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-accent" />
@@ -398,16 +941,38 @@ export default function CVPage() {
 
         <UploadZone onFile={handleFile} uploading={false} />
 
-        <div className="mt-8 rounded-2xl border-2 border-foreground bg-card p-5 text-sm text-slate-700 shadow-pop">
-          <p className="mb-2 font-heading font-semibold text-foreground">How it works</p>
-          <ul className="space-y-1.5">
-            <li>· We read your CV like a campus recruiter: experiences, projects, and a firm-style screen</li>
-            <li>· You select your target interview type (IB, PE, AM, HF, or Consulting)</li>
-            <li>· The AI generates questions referencing your specific roles and bullet points</li>
-            <li>· Practice as you would in a real first-round interview</li>
-          </ul>
-          <p className="mt-3 text-xs text-slate-600">
-            Your CV data is stored locally in your browser only. It is not permanently stored on our servers.
+        <div className="mt-8 rounded-2xl border-2 border-foreground bg-card p-5 text-sm shadow-pop sm:p-6">
+          <p className="mb-3 font-heading text-sm font-semibold text-foreground">How it works</p>
+          <ol className="list-none space-y-3 border-l-2 border-steel/25 pl-4 text-slate-800">
+            <li className="relative pl-1">
+              <span className="absolute -left-[1.15rem] top-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-steel/30 bg-steel/10 text-[10px] font-bold text-steel">
+                1
+              </span>
+              We read your CV like a campus recruiter: experiences, projects, and a firm-style screen.
+            </li>
+            <li className="relative pl-1">
+              <span className="absolute -left-[1.15rem] top-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-steel/30 bg-steel/10 text-[10px] font-bold text-steel">
+                2
+              </span>
+              You select your target interview type (IB, PE, AM, HF, or Consulting).
+            </li>
+            <li className="relative pl-1">
+              <span className="absolute -left-[1.15rem] top-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-steel/30 bg-steel/10 text-[10px] font-bold text-steel">
+                3
+              </span>
+              The AI generates questions referencing your specific roles and bullet points.
+            </li>
+            <li className="relative pl-1">
+              <span className="absolute -left-[1.15rem] top-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-steel/30 bg-steel/10 text-[10px] font-bold text-steel">
+                4
+              </span>
+              Practice as you would in a real first-round interview.
+            </li>
+          </ol>
+          <p className="mt-4 text-xs leading-relaxed text-muted-fg">
+            {user
+              ? ' Signed-in users: your parsed CV is saved to your account so you can use it on any device.'
+              : ' Without signing in, CV data stays in this browser only and is not synced to your account.'}
           </p>
         </div>
       </AppPageShell>
@@ -423,9 +988,9 @@ export default function CVPage() {
       {/* Header */}
       <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <div className="mb-2 flex w-fit items-center gap-2 rounded-full border border-success/40 bg-success/10 px-3 py-1">
-            <CheckCircle2 className="h-3.5 w-3.5 text-success" />
-            <span className="text-xs font-semibold text-emerald-800">CV uploaded</span>
+          <div className="mb-2 flex w-fit items-center gap-2 rounded-full border border-steel/30 bg-steel/10 px-3 py-1">
+            <CheckCircle2 className="h-3.5 w-3.5 text-steel" />
+            <span className="text-xs font-semibold text-foreground">CV uploaded</span>
           </div>
           <h1 className="font-heading text-2xl font-extrabold text-foreground sm:text-3xl">{cvData!.name}</h1>
           {(cvData!.university || cvData!.degree) && (
@@ -471,7 +1036,7 @@ export default function CVPage() {
           <div className="text-xs text-muted-fg">Projects</div>
         </div>
         <div className="rounded-xl border-2 border-foreground bg-card p-4 text-center shadow-soft">
-          <div className="font-heading text-2xl font-extrabold text-success">{interviewableCount}</div>
+          <div className="font-heading text-2xl font-extrabold text-foreground">{interviewableCount}</div>
           <div className="text-xs text-muted-fg">Interviewable roles</div>
         </div>
         <div className="rounded-xl border-2 border-foreground bg-card p-4 text-center shadow-soft">
@@ -480,7 +1045,9 @@ export default function CVPage() {
         </div>
       </div>
 
-      {cvData!.screening && <ScreeningPanel screening={cvData!.screening} />}
+      {cvData!.screening && (
+        <ScreeningPanel screening={cvData!.screening} parseQuality={cvData!.parseQuality} />
+      )}
 
       {/* Start practice CTA */}
       <button

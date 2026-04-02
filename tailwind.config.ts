@@ -1,5 +1,9 @@
 import type { Config } from 'tailwindcss'
 
+/**
+ * Interview Standard — premium palette: deep navy, slate, off-white,
+ * restrained steel blue accent. No cliché finance green/gold.
+ */
 const config: Config = {
   content: [
     './pages/**/*.{js,ts,jsx,tsx,mdx}',
@@ -10,25 +14,41 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        background: '#FFFDF5',
-        foreground: '#1E293B',
-        muted: '#F1F5F9',
-        'muted-fg': '#475569',
-        accent: '#8B5CF6',
-        'accent-fg': '#FFFFFF',
-        secondary: '#F472B6',
-        tertiary: '#FBBF24',
-        quaternary: '#34D399',
-        border: '#E2E8F0',
+        background: '#F4F6F9',
+        foreground: '#0F172A',
+        muted: '#E8EDF2',
+        'muted-fg': '#64748B',
+        border: '#D1D9E3',
         card: '#FFFFFF',
-        surface: '#F8FAFC',
-        ring: '#8B5CF6',
-        success: '#34D399',
-        warning: '#FBBF24',
-        danger: '#EF4444',
-        primary: '#8B5CF6',
-        'primary-light': '#A78BFA',
-        bg: '#FFFDF5',
+        surface: '#EEF2F6',
+        bg: '#F4F6F9',
+
+        /** Deep navy — primary brand, headings, primary actions */
+        accent: '#1A2F45',
+        'accent-fg': '#F8FAFC',
+
+        /** Steel blue — links, focus, highlights, selected states */
+        steel: '#5B7A9C',
+        'steel-light': '#7A94AF',
+        'steel-muted': '#94A3B8',
+
+        primary: '#1A2F45',
+        'primary-light': '#2D4A63',
+
+        ring: '#5B7A9C',
+
+        /** Semantic — muted, non-neon */
+        secondary: '#64748B',
+        tertiary: '#64748B',
+        quaternary: '#5B7A9C',
+
+        success: '#4A6B6E',
+        warning: '#8B7355',
+        danger: '#A85A62',
+
+        /** Dark “studio” session UI */
+        studio: '#080C14',
+        'studio-elevated': '#0C121C',
       },
       fontFamily: {
         sans: ['var(--font-body)', 'Plus Jakarta Sans', 'system-ui', 'sans-serif'],
@@ -41,14 +61,12 @@ const config: Config = {
         blob: '2rem 2rem 2rem 0.25rem',
       },
       boxShadow: {
-        pop: '4px 4px 0px 0px #1E293B',
-        'pop-hover': '6px 6px 0px 0px #1E293B',
-        'pop-active': '2px 2px 0px 0px #1E293B',
-        'pop-accent': '4px 4px 0px 0px #8B5CF6',
-        'pop-pink': '4px 4px 0px 0px #F472B6',
-        'pop-yellow': '4px 4px 0px 0px #FBBF24',
-        'pop-green': '4px 4px 0px 0px #34D399',
-        soft: '8px 8px 0px 0px #E2E8F0',
+        pop: '4px 4px 0px 0px #0F172A',
+        'pop-hover': '6px 6px 0px 0px #0F172A',
+        'pop-active': '2px 2px 0px 0px #0F172A',
+        'pop-accent': '4px 4px 0px 0px #5B7A9C',
+        'pop-steel': '4px 4px 0px 0px #5B7A9C',
+        soft: '8px 8px 0px 0px #D1D9E3',
       },
       animation: {
         wiggle: 'wiggle 0.4s ease-in-out',
@@ -89,8 +107,8 @@ const config: Config = {
           to: { opacity: '1', transform: 'translateY(0)' },
         },
         recordingPulse: {
-          '0%, 100%': { boxShadow: '0 0 0 0 rgba(239, 68, 68, 0.5)' },
-          '50%': { boxShadow: '0 0 0 12px rgba(239, 68, 68, 0)' },
+          '0%, 100%': { boxShadow: '0 0 0 0 rgba(168, 90, 98, 0.45)' },
+          '50%': { boxShadow: '0 0 0 12px rgba(168, 90, 98, 0)' },
         },
       },
     },

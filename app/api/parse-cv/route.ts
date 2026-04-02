@@ -3,9 +3,13 @@ import { NextRequest } from 'next/server'
 import { cvPremiumModel } from '@/lib/anthropic-models'
 import { CV_PARSE_JSON_INSTRUCTIONS } from '@/lib/prompts/cv-parse'
 import { normalizeParsedCvPayload } from '@/lib/cv-parse-normalize'
+import { requireAnthropicKey } from '@/lib/server-env'
 
 export async function POST(req: NextRequest) {
   try {
+    const missingKey = requireAnthropicKey()
+    if (missingKey) return missingKey
+
     const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
     const formData = await req.formData()
     const file = formData.get('cv') as File | null
@@ -19,7 +23,11 @@ export async function POST(req: NextRequest) {
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       'text/plain',
     ]
-    if (!validTypes.includes(file.type)) {
+    const name = (file.name || '').toLowerCase()
+    const ext = name.split('.').pop() || ''
+    const extensionAllowed = ext === 'pdf' || ext === 'docx' || ext === 'txt'
+    const mimeAllowed = validTypes.includes(file.type)
+    if (!mimeAllowed && !extensionAllowed) {
       return Response.json(
         { error: 'Please upload a PDF, DOCX, or TXT file.' },
         { status: 400 }
@@ -33,7 +41,10 @@ export async function POST(req: NextRequest) {
     const arrayBuffer = await file.arrayBuffer()
     const buffer = Buffer.from(arrayBuffer)
 
-    if (file.type === 'application/pdf') {
+    const isPdf = file.type === 'application/pdf' || ext === 'pdf'
+    const isTxt = file.type === 'text/plain' || ext === 'txt'
+
+    if (isPdf) {
       // Claude reads PDFs natively via the document block
       const base64 = buffer.toString('base64')
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -52,7 +63,7 @@ export async function POST(req: NextRequest) {
     } else {
       // DOCX or TXT: extract text first
       let textContent = ''
-      if (file.type === 'text/plain') {
+      if (isTxt) {
         textContent = buffer.toString('utf-8')
       } else {
         const mammoth = await import('mammoth')
@@ -84,12 +95,43 @@ export async function POST(req: NextRequest) {
   } catch (err: unknown) {
     console.error('CV parse error:', err)
     const message = err instanceof Error ? err.message : 'Failed to process CV'
-    return Response.json({ error: message }, { status: 500 })
+    const lower = message.toLowerCase()
+    const status = (err as { status?: number } | null | undefined)?.status
+    if (
+      status === 401 ||
+      lower.includes('authentication_error') ||
+      lower.includes('invalid x-api-key') ||
+      lower.includes('invalid_api_key')
+    ) {
+      return Response.json(
+        {
+          error: 'CV parsing is temporarily unavailable due to server AI configuration. Please try again later.',
+          code: 'CV_PARSE_AUTH_CONFIG',
+        },
+        { status: 503 }
+      )
+    }
+    return Response.json({ error: 'Failed to process CV. Please try again.' }, { status: 500 })
+  }
+}
+
+function extractJsonObject(raw: string): string {
+  const stripped = raw.replace(/^```json\s*/i, '').replace(/\s*```$/i, '').trim()
+  try {
+    JSON.parse(stripped)
+    return stripped
+  } catch {
+    const start = stripped.indexOf('{')
+    const end = stripped.lastIndexOf('}')
+    if (start >= 0 && end > start) {
+      return stripped.slice(start, end + 1)
+    }
+    return stripped
   }
 }
 
 function parsedResponse(raw: string) {
-  const cleaned = raw.replace(/^```json\s*/i, '').replace(/\s*```$/i, '').trim()
+  const cleaned = extractJsonObject(raw)
   try {
     const parsed = JSON.parse(cleaned)
     const data = normalizeParsedCvPayload(parsed)
@@ -97,7 +139,7 @@ function parsedResponse(raw: string) {
   } catch {
     console.error('Failed to parse CV JSON:', cleaned.slice(0, 500))
     return Response.json(
-      { error: 'Could not parse your CV. Please try a different format.' },
+      { error: 'Could not parse your CV. Please try a different format or a PDF upload.' },
       { status: 502 }
     )
   }

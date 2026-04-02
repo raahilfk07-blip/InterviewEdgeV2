@@ -35,3 +35,48 @@ export async function fetchWithRetry(
   }
   throw lastErr instanceof Error ? lastErr : new Error('Request failed after retries')
 }
+
+/**
+ * Parse JSON from a fetch Response. Gateways (Netlify, etc.) often return **plain text**
+ * "Internal Server Error" on 5xx — `res.json()` then throws `Unexpected token`.
+ */
+export async function readJsonResponse<T>(res: Response): Promise<T> {
+  const text = await res.text()
+  let data: unknown
+  try {
+    data = text ? JSON.parse(text) : {}
+  } catch {
+    const snippet = text.replace(/\s+/g, ' ').trim().slice(0, 200)
+    if (!res.ok) {
+      throw new Error(
+        snippet
+          ? `Server error (${res.status}): ${snippet}`
+          : `Server error (${res.status}). Check API keys, model access, and Netlify function logs.`
+      )
+    }
+    throw new Error('The server returned an invalid response. Please try again.')
+  }
+  if (!res.ok) {
+    const err = (data as { error?: string })?.error
+    throw new Error(err || `Request failed (${res.status})`)
+  }
+  return data as T
+}
+
+/** Best-effort message from API JSON `{ error }` or plain text */
+export async function readApiErrorMessage(res: Response): Promise<string> {
+  const ct = res.headers.get('content-type') ?? ''
+  try {
+    if (ct.includes('application/json')) {
+      const data = (await res.json()) as { error?: string; message?: string }
+      if (typeof data?.error === 'string') return data.error
+      if (typeof data?.message === 'string') return data.message
+    } else {
+      const text = await res.text()
+      if (text.trim()) return text.slice(0, 300)
+    }
+  } catch {
+    /* ignore */
+  }
+  return res.statusText || `Request failed (${res.status})`
+}
