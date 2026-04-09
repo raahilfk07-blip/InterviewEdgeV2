@@ -54,6 +54,8 @@ function SessionPage() {
   const [question, setQuestion] = useState<Question | null>(null)
   const [processingStep, setProcessingStep] = useState<ProcessingStep>('uploading')
   const [processingLong, setProcessingLong] = useState(false)
+  const [partialScores, setPartialScores] = useState<{ contentScore: number; structureScore: number; communicationScore: number; overallScore: number } | null>(null)
+  const [partialJudgement, setPartialJudgement] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string>('')
   const [recordingDuration, setRecordingDuration] = useState(0)
   const [cameraReady, setCameraReady] = useState(false)
@@ -334,6 +336,8 @@ function SessionPage() {
     setPhase('processing')
     setProcessingStep('uploading')
     setProcessingLong(false)
+    setPartialScores(null)
+    setPartialJudgement(null)
     const longTimer = setTimeout(() => setProcessingLong(true), 15000)
 
     const mr = mediaRecorderRef.current
@@ -468,25 +472,97 @@ function SessionPage() {
       }
 
       setProcessingStep('analysing')
-      const aRes = await fetchWithRetry('/api/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          question: question.text,
-          transcript,
-          duration,
-          modelAnswer: question.modelAnswer || 'No model answer available for CV-based questions. Evaluate based on the key points and general quality of the answer.',
-          keyPoints: question.keyPoints,
-          eyeContactPercent: finalEyeContactPercent,
-          interviewType: question.type,
-          questionCategory: question.category,
-          firm: question.firm || undefined,
-          interactionPhase: 'full',
-          interviewMemory: '',
-        }),
-      }, 1, 60000)
-      const analysisRaw = await readJsonResponse<unknown>(aRes)
-      const analysis = normalizeAnalysisResult(analysisRaw)
+
+      const analysis = await new Promise<ReturnType<typeof normalizeAnalysisResult>>((resolve, reject) => {
+        const abortController = new AbortController()
+        const timeout = setTimeout(() => { abortController.abort(); reject(new Error('Analysis timed out')) }, 90000)
+
+        fetch('/api/analyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            question: question.text,
+            transcript,
+            duration,
+            modelAnswer: question.modelAnswer || 'No model answer available for CV-based questions. Evaluate based on the key points and general quality of the answer.',
+            keyPoints: question.keyPoints,
+            eyeContactPercent: finalEyeContactPercent,
+            interviewType: question.type,
+            questionCategory: question.category,
+            firm: question.firm || undefined,
+            interactionPhase: 'full',
+            interviewMemory: '',
+            stream: true,
+          }),
+          signal: abortController.signal,
+        }).then(async (res) => {
+          if (!res.ok) {
+            const text = await res.text()
+            clearTimeout(timeout)
+            reject(new Error(text || `Analysis failed (${res.status})`))
+            return
+          }
+
+          const contentType = res.headers.get('content-type') ?? ''
+
+          // If the server returns SSE (streaming)
+          if (contentType.includes('text/event-stream') && res.body) {
+            const reader = res.body.getReader()
+            const decoder = new TextDecoder()
+            let buffer = ''
+
+            // eslint-disable-next-line no-constant-condition
+            while (true) {
+              const { done, value } = await reader.read()
+              if (done) break
+
+              buffer += decoder.decode(value, { stream: true })
+              const lines = buffer.split('\n\n')
+              buffer = lines.pop() ?? ''
+
+              for (const line of lines) {
+                if (!line.startsWith('data: ')) continue
+                try {
+                  const event = JSON.parse(line.slice(6))
+
+                  if (event.type === 'scores') {
+                    setPartialScores(event.data)
+                  }
+
+                  if (event.type === 'judgement') {
+                    setPartialJudgement(event.data)
+                  }
+
+                  if (event.type === 'complete') {
+                    clearTimeout(timeout)
+                    resolve(normalizeAnalysisResult(event.data))
+                    return
+                  }
+
+                  if (event.type === 'error') {
+                    clearTimeout(timeout)
+                    reject(new Error(event.data))
+                    return
+                  }
+                } catch {
+                  // Partial SSE line, keep buffering
+                }
+              }
+            }
+
+            clearTimeout(timeout)
+            reject(new Error('Stream ended without complete response'))
+          } else {
+            // Fallback: non-streaming JSON response (backward compat)
+            const data = await res.json()
+            clearTimeout(timeout)
+            resolve(normalizeAnalysisResult(data))
+          }
+        }).catch((err) => {
+          clearTimeout(timeout)
+          reject(err)
+        })
+      })
 
       clearTimeout(longTimer)
       setProcessingStep('done')
@@ -594,6 +670,36 @@ function SessionPage() {
               />
             ))}
           </div>
+          {partialScores && (
+            <div className="mt-6 animate-fade-in">
+              <p className="mb-3 text-xs font-semibold uppercase tracking-widest text-slate-400">Early scores</p>
+              <div className="flex items-center justify-center gap-6">
+                <div className="text-center">
+                  <div className="text-2xl font-bold text-white">{partialScores.overallScore.toFixed(1)}</div>
+                  <div className="text-[10px] text-slate-500">Overall</div>
+                </div>
+                <div className="text-center">
+                  <div className="text-lg font-semibold text-slate-300">{partialScores.contentScore}</div>
+                  <div className="text-[10px] text-slate-500">Content</div>
+                </div>
+                <div className="text-center">
+                  <div className="text-lg font-semibold text-slate-300">{partialScores.structureScore}</div>
+                  <div className="text-[10px] text-slate-500">Structure</div>
+                </div>
+                <div className="text-center">
+                  <div className="text-lg font-semibold text-slate-300">{partialScores.communicationScore}</div>
+                  <div className="text-[10px] text-slate-500">Communication</div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {partialJudgement && (
+            <p className="mt-4 max-w-sm text-center text-sm font-medium text-slate-300 animate-fade-in">
+              &ldquo;{partialJudgement}&rdquo;
+            </p>
+          )}
+
           {processingLong && (
             <p className="mt-4 max-w-xs text-center text-xs text-slate-400 animate-fade-in">
               This is taking longer than usual. The AI is still processing your answer...
@@ -609,17 +715,18 @@ function SessionPage() {
     <div className="flex h-[calc(100dvh-4rem)] max-h-[calc(100dvh-4rem)] flex-col overflow-hidden bg-studio">
       {!authLoading && !authUser && (
         <div className="shrink-0 border-b border-white/10 bg-studio-elevated/90 px-3 py-2 text-center text-[11px] leading-snug text-slate-300 sm:text-xs">
-          <span className="font-semibold text-steel-light">Cloud video backup</span> uses Cloudflare R2 after you sign in.
-          Without an account, analysis still runs, but nothing is stored in your bucket.{' '}
+          <span className="hidden sm:inline"><span className="font-semibold text-steel-light">Cloud video backup</span> uses Cloudflare R2 after you sign in.
+          Without an account, analysis still runs, but nothing is stored in your bucket.{' '}</span>
+          <span className="sm:hidden">Sign in for cloud backup.{' '}</span>
           <Link href="/auth/login" className="font-semibold text-steel-light underline underline-offset-2 hover:text-white">
             Sign in
           </Link>
         </div>
       )}
       {/* Top bar */}
-      <div className="flex shrink-0 items-center justify-between border-b border-white/10 bg-studio-elevated/70 px-3 py-2 backdrop-blur-sm sm:px-6 sm:py-2.5">
+      <div className="flex shrink-0 items-center justify-between border-b border-white/10 bg-studio-elevated/70 px-2 py-1.5 backdrop-blur-sm sm:px-3 sm:py-2">
         <div className="flex items-center gap-3">
-          <span className="text-xs font-semibold text-slate-400">Live interview</span>
+          <span className="hidden sm:inline text-xs font-semibold text-slate-400">Live interview</span>
           {voiceWarning && (
             <span className="rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[10px] font-semibold text-warning">
               {voiceWarning}
@@ -630,7 +737,7 @@ function SessionPage() {
           {(phase === 'prep' || phase === 'recording') && (
             <button
               onClick={stopInterview}
-              className="rounded-full border border-danger/50 bg-danger/20 px-3 py-1 text-xs font-bold text-danger hover:bg-danger/30"
+              className="rounded-full border border-danger/50 bg-danger/20 px-2.5 py-1 sm:px-3 text-xs font-bold text-danger hover:bg-danger/30"
             >
               Stop Interview
             </button>
@@ -646,11 +753,11 @@ function SessionPage() {
       </div>
 
       {/* Video grid — equal split, no page scroll */}
-      <div className="grid min-h-0 flex-1 grid-rows-2 gap-2 p-2 sm:gap-3 sm:p-3 lg:grid-cols-2 lg:grid-rows-1">
+      <div className="flex min-h-0 flex-1 flex-col gap-1.5 p-1.5 sm:gap-2 sm:p-2 lg:grid lg:grid-cols-2 lg:gap-3 lg:p-3">
         {/* AI Interviewer panel */}
         <div className={clsx(
-          'relative min-h-0 overflow-hidden rounded-2xl border',
-          'border-white/10 bg-slate-900/80'
+          'relative overflow-hidden rounded-xl border border-white/8 bg-slate-900/80',
+          'h-28 shrink-0 sm:h-36 lg:h-auto lg:min-h-0 lg:flex-1'
         )}>
           <AIInterviewer
             speaking={aiSpeaking}
@@ -660,9 +767,12 @@ function SessionPage() {
             agentName={agent?.name}
           />
 
-          {/* Question subtitle — shown during prep */}
+          {/* Question subtitle — shown during prep (desktop only; mobile gets separate bar) */}
           {(phase === 'prep' || phase === 'recording') && question && (
-            <div className="absolute bottom-0 left-0 right-0 max-h-[45%] overflow-y-auto bg-gradient-to-t from-black/95 via-black/70 to-transparent p-3 sm:p-4">
+            <div className={clsx(
+              'absolute bottom-0 left-0 right-0 overflow-y-auto bg-gradient-to-t from-black/95 via-black/70 to-transparent p-3 sm:p-4 hidden lg:block',
+              question.dealBrief ? 'max-h-[70%]' : 'max-h-[45%]'
+            )}>
               {aiSpeaking && (
                 <div className="mb-1.5 flex items-center gap-1.5">
                   <Volume2 className="h-3.5 w-3.5 text-steel-light animate-pulse" />
@@ -672,6 +782,30 @@ function SessionPage() {
               <p className="text-sm font-medium leading-snug text-white line-clamp-4 sm:line-clamp-3">
                 {question.text}
               </p>
+              {question.dealBrief && phase === 'prep' && (
+                <div className="mt-3 rounded-lg border border-white/10 bg-white/5 p-3 backdrop-blur-sm">
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-slate-400">Deal Brief</p>
+                  <div className="space-y-1.5 text-sm text-slate-300">
+                    <p><span className="text-slate-500">Target:</span> {question.dealBrief.target}</p>
+                    <p><span className="text-slate-500">Acquirer:</span> {question.dealBrief.acquirer}</p>
+                    <p><span className="text-slate-500">Size:</span> {question.dealBrief.dealSize}</p>
+                    <p><span className="text-slate-500">Sector:</span> {question.dealBrief.sector}</p>
+                    <p><span className="text-slate-500">Structure:</span> {question.dealBrief.structure}</p>
+                    <p><span className="text-slate-500">Multiples:</span> {question.dealBrief.multiplesPaid}</p>
+                  </div>
+                  <div className="mt-3 border-t border-white/10 pt-3">
+                    <p className="mb-1.5 text-xs font-semibold text-slate-400">Key facts</p>
+                    <ul className="space-y-1">
+                      {question.dealBrief.keyFacts.map((f, i) => (
+                        <li key={i} className="flex gap-2 text-xs text-slate-400">
+                          <span className="mt-1 h-1 w-1 shrink-0 rounded-full bg-slate-600" />
+                          {f}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              )}
               {question.tips && phase === 'prep' && ttsComplete && (
                 <ul className="mt-2 space-y-0.5">
                   {question.tips.map((t) => (
@@ -691,9 +825,43 @@ function SessionPage() {
           </div>
         </div>
 
+        {/* Deal brief — mobile only, shown during prep */}
+        {question?.dealBrief && (phase === 'idle' || phase === 'prep') && (
+          <div className="shrink-0 max-h-48 overflow-y-auto rounded-lg border border-white/10 bg-white/5 p-3 lg:hidden">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-slate-400">Deal Brief</p>
+            <div className="space-y-1 text-xs text-slate-300">
+              <p><span className="text-slate-500">Target:</span> {question.dealBrief.target}</p>
+              <p><span className="text-slate-500">Acquirer:</span> {question.dealBrief.acquirer}</p>
+              <p><span className="text-slate-500">Size:</span> {question.dealBrief.dealSize}</p>
+              <p><span className="text-slate-500">Sector:</span> {question.dealBrief.sector}</p>
+              <p><span className="text-slate-500">Multiples:</span> {question.dealBrief.multiplesPaid}</p>
+            </div>
+            <div className="mt-2 border-t border-white/10 pt-2">
+              <p className="mb-1 text-[10px] font-semibold text-slate-400">Key facts</p>
+              <ul className="space-y-0.5">
+                {question.dealBrief.keyFacts.map((f, i) => (
+                  <li key={i} className="flex gap-1.5 text-[10px] text-slate-400">
+                    <span className="mt-1 h-1 w-1 shrink-0 rounded-full bg-slate-600" />
+                    {f}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
+
+        {/* Mobile question bar — visible below lg only */}
+        {(phase === 'prep' || phase === 'recording') && question && (
+          <div className="shrink-0 rounded-lg bg-slate-900/60 px-3 py-2 lg:hidden">
+            <p className="text-xs leading-snug text-white/80 line-clamp-2">
+              {question.text}
+            </p>
+          </div>
+        )}
+
         {/* User camera panel */}
         <div className={clsx(
-          'relative min-h-0 overflow-hidden rounded-2xl transition-all duration-200',
+          'relative min-h-0 flex-1 overflow-hidden rounded-xl lg:rounded-2xl transition-all duration-200',
           showEyePrompt
             ? 'border-2 border-warning shadow-[0_0_30px_rgba(245,158,11,0.35)]'
             : 'border border-white/10'
@@ -716,7 +884,7 @@ function SessionPage() {
 
           {/* Eye contact prompt overlay */}
           {showEyePrompt && (
-            <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-end pb-10">
+            <div className="absolute inset-x-0 bottom-0 max-h-[50%] lg:max-h-[40%] pointer-events-none flex flex-col items-center justify-end pb-10">
               <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
               <div className="relative flex items-center gap-3 rounded-2xl border border-warning/60 bg-black/85 px-5 py-3 backdrop-blur-sm animate-fade-in">
                 <Eye className="h-5 w-5 flex-shrink-0 text-warning animate-pulse" />
@@ -730,7 +898,7 @@ function SessionPage() {
 
           {/* Recording badge */}
           {phase === 'recording' && (
-            <div className="absolute top-3 left-3 flex items-center gap-1.5 rounded-full bg-danger/90 px-2.5 py-1 text-xs font-bold text-white backdrop-blur-sm">
+            <div className="absolute top-2 left-2 sm:top-3 sm:left-3 flex items-center gap-1.5 rounded-full bg-danger/90 px-2.5 py-1 text-xs font-bold text-white backdrop-blur-sm">
               <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
               REC
             </div>
@@ -740,7 +908,7 @@ function SessionPage() {
           {(phase === 'prep' || phase === 'recording') && modelsLoaded && (
             <div
               className={clsx(
-                'absolute top-3 right-3 flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold backdrop-blur-sm',
+                'absolute top-2 right-2 sm:top-3 sm:right-3 flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold backdrop-blur-sm',
                 liveAttentionLabel === 'on_camera' && 'bg-steel/85 text-white',
                 liveAttentionLabel === 'off_camera' && 'bg-warning/90 text-foreground',
                 liveAttentionLabel === 'drifting' && 'border border-white/20 bg-white/15 text-slate-100',
@@ -760,14 +928,14 @@ function SessionPage() {
           )}
 
           {/* Label */}
-          <div className="absolute bottom-3 left-3 rounded-lg bg-black/50 px-2.5 py-1 text-xs font-medium text-slate-300 backdrop-blur-sm">
+          <div className="absolute bottom-2 left-2 sm:bottom-3 sm:left-3 rounded-lg bg-black/50 px-2.5 py-1 text-xs font-medium text-slate-300 backdrop-blur-sm">
             You
           </div>
         </div>
       </div>
 
       {/* Bottom controls */}
-      <div className="flex shrink-0 flex-col items-center gap-2 border-t border-white/5 px-3 py-2 sm:gap-3 sm:px-6 sm:py-3">
+      <div className="flex shrink-0 flex-col items-center gap-1.5 border-t border-white/8 bg-[#0b0f18]/80 px-3 py-2 backdrop-blur-md sm:gap-2 sm:px-6 sm:py-3">
         {/* Timer row */}
         <div className="flex w-full max-w-2xl items-center justify-center">
           {phase === 'idle' && question && (
@@ -776,7 +944,7 @@ function SessionPage() {
                 disabled={!cameraReady}
                 onClick={startPrep}
                 className={clsx(
-                  'rounded-2xl px-10 py-3 text-base font-bold transition sm:px-14 sm:py-4 sm:text-lg',
+                  'rounded-2xl px-8 py-2.5 text-base font-bold transition sm:px-10 sm:py-3 lg:px-14 lg:py-4 sm:text-lg',
                   cameraReady
                     ? 'bg-gradient-to-r from-steel to-primary-light text-white hover:opacity-90 shadow-lg shadow-steel/25'
                     : 'cursor-wait bg-surface text-slate-500'
@@ -792,15 +960,17 @@ function SessionPage() {
 
           {phase === 'prep' && question && (
             <div className="flex flex-col items-center gap-1.5 sm:gap-2">
-              <CountdownTimer
-                key="prep"
-                duration={question.prepTime}
-                onComplete={handlePrepComplete}
-                phase="prep"
-                label="PREPARE"
-                paused={prepDone}
-                size={96}
-              />
+              <div className="scale-[0.8] sm:scale-100 origin-center">
+                <CountdownTimer
+                  key="prep"
+                  duration={question.prepTime}
+                  onComplete={handlePrepComplete}
+                  phase="prep"
+                  label="PREPARE"
+                  paused={prepDone}
+                  size={96}
+                />
+              </div>
               <button
                 onClick={() => { setPrepDone(true); startRecording() }}
                 className="rounded-lg border border-white/10 px-4 py-1.5 text-xs font-semibold text-slate-300 transition hover:border-white/30 hover:text-white sm:px-5 sm:py-2"
@@ -812,17 +982,19 @@ function SessionPage() {
 
           {phase === 'recording' && question && (
             <div className="flex flex-col items-center gap-3 sm:flex-row sm:gap-6">
-              <CountdownTimer
-                key="answer"
-                duration={question.answerTime}
-                onComplete={handleAnswerTimerComplete}
-                phase="recording"
-                label="ANSWER"
-                size={96}
-              />
+              <div className="scale-[0.8] sm:scale-100 origin-center">
+                <CountdownTimer
+                  key="answer"
+                  duration={question.answerTime}
+                  onComplete={handleAnswerTimerComplete}
+                  phase="recording"
+                  label="ANSWER"
+                  size={96}
+                />
+              </div>
               <button
                 onClick={stopAndProcess}
-                className="flex items-center gap-2 rounded-xl bg-danger px-5 py-2 text-sm font-bold text-white hover:bg-red-400 sm:px-6 sm:py-2.5"
+                className="flex items-center gap-2 rounded-xl bg-danger px-4 py-2 text-xs font-bold text-white hover:bg-red-400 sm:px-5 sm:text-sm sm:py-2.5"
               >
                 <Square className="h-3.5 w-3.5 fill-white" />
                 Finish Answer
@@ -833,11 +1005,11 @@ function SessionPage() {
 
         {/* Mic control + eye contact */}
         {(phase === 'prep' || phase === 'recording') && (
-          <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
+          <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
             <button
               onClick={toggleMic}
               className={clsx(
-                'flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition',
+                'flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition sm:px-4 sm:py-2 sm:text-sm',
                 micMuted
                   ? 'border-danger/50 bg-danger/10 text-danger'
                   : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/20'
@@ -849,7 +1021,7 @@ function SessionPage() {
 
             {/* Eye contact status */}
             <div className={clsx(
-              'flex items-center gap-2 rounded-xl border px-4 py-2 text-sm transition',
+              'flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs transition sm:px-4 sm:py-2 sm:text-sm',
               !modelsLoaded
                 ? 'border-white/5 text-slate-500'
                 : liveAttentionLabel === 'on_camera'

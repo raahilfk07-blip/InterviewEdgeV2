@@ -31,6 +31,10 @@ export const AGENT_OUTPUT_LENS: Record<string, string> = {
     'Consulting Behavioural lens: Structured problem-solving in messy situations, stakeholder complexity, resilience with resolution. Vague “challenges” without structure score down.',
   consulting_technical:
     'Consulting Technical lens: MECE decomposition, sizing, prioritisation — not finance trivia. Brainstorming without structure should be named.',
+  ib_deal:
+    'IB Deal Discussion lens: Tests whether the candidate understands the deal or just read the headline. Probe for: WHY this target, WHY this buyer, WHY this structure. Generic "strategic synergies" without naming specific value drivers scores down. Judgement should sound like: "Headline knowledge only — no mechanics" or "Knows the deal inside out" based on transcript evidence.',
+  pe_deal:
+    'PE Deal Discussion lens: Owner mindset vs advisor mindset. If they describe the process ("we ran a dual-track") without discussing the investment thesis, entry multiple, value creation plan, or returns, they are thinking like a banker not an investor. Judgement: "Process-shaped, not investor-shaped" when the transcript supports it.',
 }
 
 export function getAgentOutputLens(agentId: string): string {

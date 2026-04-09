@@ -105,7 +105,7 @@ export default function DrillPage() {
   if (noData) {
     return (
       <AppPageShell maxWidth="lg" className="flex flex-col items-center justify-center gap-6 text-center">
-        <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-accent/10 border-2 border-border shadow-soft">
+        <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-accent/10 border border-slate-200">
           <Target className="h-10 w-10 text-accent" />
         </div>
         <div>
@@ -116,7 +116,7 @@ export default function DrillPage() {
         </div>
         <Link
           href="/interview"
-          className="btn-pop flex items-center gap-2 rounded-full border-2 border-foreground bg-accent px-6 py-3 font-heading font-bold text-white shadow-pop hover:bg-accent/80 transition"
+          className="flex items-center gap-2 rounded-md bg-slate-900 px-6 py-3 text-sm font-semibold text-white hover:bg-slate-800 transition"
         >
           Start practising <ArrowRight className="h-4 w-4" />
         </Link>
@@ -161,7 +161,7 @@ export default function DrillPage() {
       </div>
 
       {/* Drill plan */}
-      <div className="mb-6 rounded-xl border-2 border-accent/30 bg-accent/5 p-6 shadow-soft">
+      <div className="mb-6 rounded-xl border-2 border-accent/30 bg-accent/5 p-6">
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
             <h2 className="font-heading text-xl font-black text-foreground">{recommendedPlan.title}</h2>
@@ -193,7 +193,7 @@ export default function DrillPage() {
 
         <button
           onClick={startDrill}
-          className="btn-pop flex w-full items-center justify-center gap-2 rounded-full border-2 border-foreground bg-accent py-3 font-heading font-bold text-white shadow-pop transition hover:bg-accent/80"
+          className="flex w-full items-center justify-center gap-2 rounded-md bg-slate-900 py-3 text-sm font-semibold text-white transition hover:bg-slate-800"
         >
           <Zap className="h-4 w-4" />
           Start Drill ({recommendedPlan.questions.length} questions)
@@ -212,7 +212,7 @@ export default function DrillPage() {
               return (
                 <div
                   key={d.id}
-                  className="flex items-center gap-4 rounded-xl border-2 border-border bg-card px-4 py-3 shadow-soft"
+                  className="flex items-center gap-4 rounded-xl border border-slate-200 bg-card px-4 py-3"
                 >
                   <div className={clsx(
                     'flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full',

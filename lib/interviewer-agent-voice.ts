@@ -526,6 +526,8 @@ const FALLBACK_CODA: Record<Question['category'], string[]> = {
   Behavioural: IB_BEH_CODA,
   Fit: IB_FIT_CODA,
   Commercial: IB_COM_CODA,
+  Case: IB_TECH_CODA,
+  Deal: IB_TECH_CODA,
 }
 
 export function pickAgentOpening(

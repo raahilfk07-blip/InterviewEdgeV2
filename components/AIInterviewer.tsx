@@ -202,7 +202,7 @@ export function AIInterviewer({ speaking, listening, idle, firm, interviewerName
       </div>
 
       {(speaking || listening) && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center scale-[0.55] sm:scale-[0.65] lg:scale-100">
           {speaking ? (
             <div className="relative flex h-48 w-48 items-center justify-center">
               <div
@@ -243,16 +243,16 @@ export function AIInterviewer({ speaking, listening, idle, firm, interviewerName
         </div>
       )}
 
-      <div className="absolute left-3 top-3 flex items-center gap-2 rounded-full border border-white/20 bg-black/35 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-white/90 backdrop-blur-sm">
+      <div className="absolute left-2 top-2 lg:left-3 lg:top-3 flex items-center gap-2 rounded-full border border-white/20 bg-black/35 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-white/90 backdrop-blur-sm">
         <span className={`h-2 w-2 rounded-full ${speaking || listening ? 'bg-red-400 state-pulse' : 'bg-slate-400'}`} />
         Live Interview
       </div>
 
-      <div className="interviewer-float absolute inset-x-0 top-1/2 -translate-y-1/2 px-6">
-        <div className="mx-auto max-w-[280px] rounded-2xl border border-white/15 bg-black/28 p-4 backdrop-blur-md">
+      <div className="interviewer-float absolute inset-x-0 top-1/2 -translate-y-1/2 px-3 sm:px-4 lg:px-6">
+        <div className="mx-auto max-w-[280px] rounded-xl border border-white/15 bg-black/28 p-2.5 sm:p-3 lg:p-4 backdrop-blur-md">
           <div className="flex items-center gap-3">
             <div
-              className="relative flex h-16 w-16 items-center justify-center rounded-full border border-white/20 bg-black/30 text-lg font-bold text-white"
+              className="relative flex h-10 w-10 lg:h-16 lg:w-16 items-center justify-center rounded-full border border-white/20 bg-black/30 text-lg font-bold text-white"
               style={{
                 boxShadow: `0 0 0 3px ${profile.accent}40`,
                 transform: blinking ? 'scaleY(0.9)' : 'scaleY(1)',
@@ -269,18 +269,18 @@ export function AIInterviewer({ speaking, listening, idle, firm, interviewerName
               )}
             </div>
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-white">{name}</p>
-              <p className="truncate text-xs text-slate-200/85">{profile.role}</p>
+              <p className="truncate text-xs lg:text-sm font-semibold text-white">{name}</p>
+              <p className="truncate text-[10px] lg:text-xs text-slate-200/85">{profile.role}</p>
               <p className="mt-0.5 truncate text-[10px] uppercase tracking-widest text-slate-300/80">{stateText}</p>
             </div>
           </div>
-          <p className="mt-3 rounded-lg bg-black/25 px-2.5 py-2 text-xs leading-relaxed text-slate-100/90">
+          <p className="mt-3 hidden sm:block rounded-lg bg-black/25 px-2.5 py-2 text-xs leading-relaxed text-slate-100/90">
             {coachingText}
           </p>
         </div>
       </div>
 
-      <div className="absolute bottom-3 left-3 rounded-lg border border-border bg-card/90 px-3 py-1.5 backdrop-blur-sm">
+      <div className="absolute bottom-1.5 left-1.5 lg:bottom-3 lg:left-3 rounded-lg border border-border bg-card/90 px-3 py-1.5 backdrop-blur-sm">
         <p className="font-heading text-xs font-semibold leading-tight text-foreground">
           {name}{firm ? ` · ${firm}` : ''}
         </p>
@@ -294,7 +294,7 @@ export function AIInterviewer({ speaking, listening, idle, firm, interviewerName
       </div>
 
       {speaking && (
-        <div className="absolute bottom-4 right-3 flex items-end gap-[3px]" style={{ height: '26px' }}>
+        <div className="absolute bottom-1.5 right-1.5 lg:bottom-4 lg:right-3 flex items-end gap-[3px]" style={{ height: '26px' }}>
           {(
             [
               ['ab1', '0ms'],
@@ -320,7 +320,7 @@ export function AIInterviewer({ speaking, listening, idle, firm, interviewerName
       )}
 
       {listening && !speaking && (
-        <div className="absolute bottom-4 right-3 flex items-center gap-1.5">
+        <div className="absolute bottom-1.5 right-1.5 lg:bottom-4 lg:right-3 flex items-center gap-1.5">
           <div className="h-1.5 w-1.5 animate-pulse rounded-full bg-quaternary" />
           <span className="text-[10px] font-medium text-quaternary">Listening</span>
         </div>

@@ -72,13 +72,13 @@ function StatCard({
   color?: string
 }) {
   return (
-    <div className="rounded-2xl border-2 border-foreground bg-card p-5 shadow-pop">
-      <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-steel/10">
+    <div className="rounded-lg border border-slate-200 bg-white p-5">
+      <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-md bg-slate-100">
         <Icon className={clsx('h-4 w-4', color)} />
       </div>
-      <div className="font-heading text-xl font-extrabold text-foreground">{value}</div>
-      <div className="text-sm font-semibold text-muted-fg">{label}</div>
-      {sub && <div className="mt-0.5 text-xs text-slate-600">{sub}</div>}
+      <div className="text-xl font-extrabold text-slate-900">{value}</div>
+      <div className="text-[13px] text-slate-400">{label}</div>
+      {sub && <div className="mt-0.5 text-xs text-slate-400">{sub}</div>}
     </div>
   )
 }
@@ -105,7 +105,7 @@ function HistoryRow({ entry }: { entry: ProgressEntry }) {
   return (
     <Link
       href={`/feedback?id=${entry.id}`}
-      className="btn-pop flex items-center gap-4 rounded-xl border-2 border-foreground bg-card px-4 py-3 text-sm shadow-soft transition hover:bg-muted"
+      className="flex items-center gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm transition hover:border-slate-300"
     >
       <div className="flex-shrink-0">
         <span className={clsx('font-heading text-xl font-extrabold', scoreColor)}>{entry.overallScore.toFixed(1)}</span>
@@ -221,14 +221,14 @@ export default function DashboardPage() {
   if (!history.length) {
     return (
       <AppPageShell maxWidth="lg" className="flex flex-col items-center justify-center text-center">
-        <div className="mb-6 flex h-20 w-20 items-center justify-center rounded-2xl border-2 border-foreground bg-card shadow-pop">
-          <TrendingUp className="h-10 w-10 text-accent" />
+        <div className="mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-slate-100">
+          <TrendingUp className="h-8 w-8 text-slate-400" />
         </div>
-        <h1 className="font-heading mb-2 text-2xl font-extrabold text-foreground">No practice history yet</h1>
-        <p className="mb-8 max-w-md text-slate-700">Complete your first interview to see scores, trends, and streaks here.</p>
+        <h2 className="mb-2 text-xl font-bold text-slate-900">No practice history yet</h2>
+        <p className="mb-8 max-w-md text-sm text-slate-400">Complete your first interview to see scores, trends, and streaks here.</p>
         <Link
           href="/interview"
-          className="btn-pop inline-flex items-center gap-2 rounded-full border-2 border-foreground bg-accent px-6 py-3 font-heading font-bold text-accent-fg shadow-pop"
+          className="inline-flex items-center gap-2 rounded-md bg-slate-900 px-8 py-3 text-sm font-semibold text-white transition hover:bg-slate-800"
         >
           Start practising <ArrowRight className="h-4 w-4" />
         </Link>
@@ -240,10 +240,10 @@ export default function DashboardPage() {
 
   return (
     <AppPageShell maxWidth="5xl">
-      <div className="mb-8 flex flex-col gap-4 rounded-2xl border-2 border-foreground bg-card p-5 shadow-pop sm:flex-row sm:items-start sm:justify-between sm:p-6">
+      <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h1 className="font-heading text-3xl font-extrabold text-foreground">Your progress</h1>
-          <p className="mt-1 text-slate-700">
+          <h1 className="text-[28px] font-extrabold leading-tight tracking-[-0.02em] text-slate-900">Your progress</h1>
+          <p className="mt-1 text-[15px] text-slate-500">
             {history.length} session{history.length !== 1 ? 's' : ''}{' '}
             {user ? 'in your account' : 'on this device'}
             {dbLoading && ' · Loading…'}
@@ -255,7 +255,7 @@ export default function DashboardPage() {
         <div className="flex flex-wrap gap-2">
           <Link
             href="/interview"
-            className="btn-pop inline-flex items-center gap-2 rounded-full border-2 border-foreground bg-accent px-4 py-2.5 text-sm font-heading font-bold text-accent-fg shadow-pop"
+            className="inline-flex items-center gap-2 rounded-md bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800"
           >
             Practise <ArrowRight className="h-4 w-4" />
           </Link>
@@ -263,7 +263,7 @@ export default function DashboardPage() {
             <button
               type="button"
               onClick={handleClear}
-              className="rounded-full border-2 border-foreground/30 px-4 py-2.5 text-sm font-semibold text-muted-fg hover:border-foreground hover:text-foreground"
+              className="rounded-md border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-500 transition hover:border-slate-300 hover:text-slate-900"
             >
               {user ? 'Clear account history' : 'Clear device history'}
             </button>
@@ -301,9 +301,9 @@ export default function DashboardPage() {
           </div>
 
           <div className="mb-6 grid gap-4 sm:grid-cols-2">
-            <div className="rounded-2xl border-2 border-foreground bg-card p-5 shadow-pop">
-              <h2 className="mb-4 flex items-center gap-2 font-heading text-sm font-bold text-foreground">
-                <TrendingUp className="h-4 w-4 text-accent" />
+            <div className="rounded-lg border border-slate-200 bg-white p-5">
+              <h2 className="mb-4 flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <TrendingUp className="h-4 w-4 text-slate-500" />
                 Score trend (last {stats.recentTrend.length} sessions)
               </h2>
               <div className="h-20">
@@ -315,9 +315,9 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            <div className="rounded-2xl border-2 border-foreground bg-card p-5 shadow-pop">
-              <h2 className="mb-4 flex items-center gap-2 font-heading text-sm font-bold text-foreground">
-                <Zap className="h-4 w-4 text-steel" />
+            <div className="rounded-lg border border-slate-200 bg-white p-5">
+              <h2 className="mb-4 flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <Zap className="h-4 w-4 text-slate-500" />
                 Average scores
               </h2>
               <div className="flex flex-col gap-3">
@@ -345,13 +345,13 @@ export default function DashboardPage() {
               </div>
               <Link
                 href="/drill"
-                className="flex-shrink-0 self-start rounded-full border-2 border-foreground bg-card px-4 py-2 text-sm font-bold text-foreground shadow-pop hover:bg-muted"
+                className="flex-shrink-0 self-start rounded-md border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-900 transition hover:bg-slate-50"
               >
                 Start drill
               </Link>
             </div>
           ) : (
-            <div className="mb-6 flex flex-col gap-3 rounded-2xl border-2 border-foreground bg-muted/40 p-5 sm:flex-row sm:items-center">
+            <div className="mb-6 flex flex-col gap-3 rounded-lg border border-slate-200 bg-white p-5 sm:flex-row sm:items-center">
               <AlertTriangle className="h-5 w-5 flex-shrink-0 text-muted-fg" />
               <div className="flex-1">
                 <p className="font-heading font-bold text-foreground">Weakest area: {stats.weakestArea}</p>
@@ -359,7 +359,7 @@ export default function DashboardPage() {
               </div>
               <Link
                 href="/interview"
-                className="flex-shrink-0 rounded-full border-2 border-foreground bg-accent px-4 py-2 text-sm font-bold text-accent-fg shadow-pop"
+                className="flex-shrink-0 rounded-md bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800"
               >
                 Practise
               </Link>
@@ -379,7 +379,7 @@ export default function DashboardPage() {
           <button
             type="button"
             onClick={() => setShowAll(true)}
-            className="mt-4 w-full rounded-xl border-2 border-foreground/30 py-3 text-sm font-semibold text-muted-fg transition hover:border-foreground hover:text-foreground"
+            className="mt-4 w-full rounded-md border border-slate-200 py-3 text-sm font-medium text-slate-500 transition hover:border-slate-300 hover:text-slate-900"
           >
             Show all {history.length} sessions
           </button>

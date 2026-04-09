@@ -60,7 +60,7 @@ function SignupForm() {
     return (
       <div className="flex min-h-[calc(100dvh-4rem)] items-center justify-center bg-background px-4">
         <div className="w-full max-w-sm text-center">
-          <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border-2 border-foreground bg-card shadow-pop">
+          <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-lg border border-slate-200 bg-white">
             <CheckCircle2 className="h-8 w-8 text-steel" />
           </div>
           <h2 className="font-heading mb-2 text-xl font-extrabold text-foreground">Check your email</h2>
@@ -70,7 +70,7 @@ function SignupForm() {
           </p>
           <Link
             href="/auth/login"
-            className="btn-pop mt-6 inline-block rounded-full border-2 border-foreground bg-accent px-6 py-2.5 text-sm font-heading font-bold text-accent-fg shadow-pop"
+            className="mt-6 inline-block rounded-md border border-slate-200 bg-slate-900 px-6 py-2.5 text-sm font-semibold text-white"
           >
             Back to sign in
           </Link>
@@ -82,7 +82,7 @@ function SignupForm() {
   return (
     <div className="flex min-h-[calc(100dvh-4rem)] items-center justify-center bg-background px-4">
       <div className="w-full max-w-sm">
-        <div className="mx-auto rounded-xl border-2 border-foreground bg-card p-8 shadow-pop">
+        <div className="mx-auto rounded-lg border border-slate-200 bg-white p-8">
           <div className="mb-8 text-center">
             <div className="mb-4 flex justify-center">
               <BrandLogo />
@@ -102,7 +102,7 @@ function SignupForm() {
             type="button"
             onClick={() => handleOAuth('google')}
             disabled={oauthBusy || loading}
-            className="btn-pop mb-3 flex w-full items-center justify-center gap-3 rounded-full border-2 border-foreground bg-card px-4 py-3 text-sm font-heading font-semibold text-foreground shadow-pop transition disabled:opacity-50"
+            className="mb-3 flex w-full items-center justify-center gap-3 rounded-md border border-slate-200 bg-card px-4 py-3 text-sm font-heading font-semibold text-foreground transition disabled:opacity-50"
           >
             {oauthLoading === 'google' ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -133,7 +133,7 @@ function SignupForm() {
             type="button"
             onClick={() => handleOAuth('azure')}
             disabled={oauthBusy || loading}
-            className="btn-pop mb-4 flex w-full items-center justify-center gap-3 rounded-full border-2 border-foreground bg-card px-4 py-3 text-sm font-heading font-semibold text-foreground shadow-pop transition disabled:opacity-50"
+            className="mb-4 flex w-full items-center justify-center gap-3 rounded-md border border-slate-200 bg-card px-4 py-3 text-sm font-heading font-semibold text-foreground transition disabled:opacity-50"
           >
             {oauthLoading === 'azure' ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -169,7 +169,7 @@ function SignupForm() {
                 required
                 autoComplete="name"
                 placeholder="Your name"
-                className="w-full rounded-lg border-2 border-border bg-card px-4 py-2.5 text-sm text-foreground placeholder:text-muted-fg/60 outline-none focus:border-steel focus:shadow-pop-steel"
+                className="w-full rounded-lg border-2 border-border bg-card px-4 py-2.5 text-sm text-foreground placeholder:text-muted-fg/60 outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-900/10"
               />
             </div>
             <div>
@@ -183,7 +183,7 @@ function SignupForm() {
                 required
                 autoComplete="email"
                 placeholder="you@school.edu"
-                className="w-full rounded-lg border-2 border-border bg-card px-4 py-2.5 text-sm text-foreground placeholder:text-muted-fg/60 outline-none focus:border-steel focus:shadow-pop-steel"
+                className="w-full rounded-lg border-2 border-border bg-card px-4 py-2.5 text-sm text-foreground placeholder:text-muted-fg/60 outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-900/10"
               />
             </div>
             <div>
@@ -198,13 +198,13 @@ function SignupForm() {
                 minLength={8}
                 autoComplete="new-password"
                 placeholder="Min. 8 characters"
-                className="w-full rounded-lg border-2 border-border bg-card px-4 py-2.5 text-sm text-foreground placeholder:text-muted-fg/60 outline-none focus:border-steel focus:shadow-pop-steel"
+                className="w-full rounded-lg border-2 border-border bg-card px-4 py-2.5 text-sm text-foreground placeholder:text-muted-fg/60 outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-900/10"
               />
             </div>
             <button
               type="submit"
               disabled={loading || oauthBusy}
-              className="btn-pop mt-1 flex items-center justify-center gap-2 rounded-full border-2 border-foreground bg-accent py-2.5 font-heading text-sm font-bold text-accent-fg shadow-pop transition hover:bg-accent/80 disabled:opacity-50"
+              className="mt-1 flex items-center justify-center gap-2 rounded-md border border-slate-200 bg-slate-900 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
             >
               {loading && <Loader2 className="h-4 w-4 animate-spin" />}
               Create account

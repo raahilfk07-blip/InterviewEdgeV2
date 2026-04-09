@@ -28,7 +28,7 @@ export default function Error({
         <button
           type="button"
           onClick={() => reset()}
-          className="rounded-full border-2 border-foreground bg-accent px-5 py-2.5 text-sm font-bold text-white shadow-pop"
+          className="rounded-md bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
         >
           Try again
         </button>

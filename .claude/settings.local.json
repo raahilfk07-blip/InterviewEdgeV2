@@ -12,7 +12,24 @@
       "Read(//Users/raahilkhan/AI Interview/**)",
       "Bash(done)",
       "Bash(npm run:*)",
-      "Bash(xargs kill:*)"
+      "Bash(xargs kill:*)",
+      "Bash(npx tsc:*)",
+      "Bash(npx vitest:*)",
+      "Bash(npm install:*)",
+      "Bash(npm ls:*)",
+      "Bash(npx tsx:*)",
+      "Bash(npm test:*)",
+      "Bash(python3 /tmp/insert_questions.py)",
+      "Bash(python3 -c ':*)",
+      "Bash(ls -la /tmp/batch4* /tmp/batch_4*)",
+      "Bash(ls /tmp/*.ts /tmp/*.txt)",
+      "Bash(python3)",
+      "Bash(ls -la \"/Users/raahilkhan/AI Interview/\"*.md)",
+      "Bash(ls -la \"/Users/raahilkhan/AI Interview/\"*spec*)",
+      "Bash(ls -la \"/Users/raahilkhan/AI Interview/\"*overhaul*)",
+      "Bash(ls -la \"/Users/raahilkhan/AI Interview/\"*rebuild*)",
+      "Bash(grep -n \"^]$\" lib/questions.ts)",
+      "Bash(npx next:*)"
     ]
   }
 }

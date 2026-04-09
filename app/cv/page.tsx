@@ -65,7 +65,7 @@ function ExperienceCard({ exp }: { exp: CVExperience }) {
   const sig = exp.experienceSignal
   return (
     <div className={clsx(
-      'rounded-2xl border-2 border-foreground/20 bg-card shadow-soft transition-all',
+      'rounded-lg border border-slate-200 bg-white transition-all',
       exp.interviewable ? '' : 'opacity-70'
     )}>
       <button
@@ -172,13 +172,13 @@ function ProjectCard({ proj }: { proj: CVProject }) {
   const tierStyle =
     sig?.tier && PROJECT_TIER_STYLES[sig.tier] ? PROJECT_TIER_STYLES[sig.tier] : PROJECT_TIER_STYLES.solid
   return (
-    <div className="rounded-2xl border-2 border-foreground/20 bg-card shadow-soft transition-all">
+    <div className="rounded-lg border border-slate-200 bg-white transition-all">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-start gap-3 p-4 text-left"
       >
-        <div className="mt-0.5 flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-accent/10">
+        <div className="mt-0.5 flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-slate-100">
           <FolderKanban className="h-4 w-4 text-accent" />
         </div>
         <div className="min-w-0 flex-1">
@@ -351,7 +351,7 @@ function ScreeningPanel({
     screening.differentiationNote
 
   return (
-    <div className="mb-8 rounded-2xl border-2 border-foreground bg-card p-5 shadow-pop sm:p-6">
+    <div className="mb-8 rounded-lg border border-slate-200 bg-white p-5 sm:p-6">
       {parseQuality && parseQuality.confidence !== 'high' && (
         <div
           className={clsx(
@@ -643,10 +643,10 @@ function ScreeningPanel({
               type="button"
               onClick={() => setTrack(t.value)}
               className={clsx(
-                'rounded-full border px-3 py-1.5 text-xs font-semibold transition',
+                'rounded-md px-3 py-1.5 text-xs transition',
                 track === t.value
-                  ? 'border-foreground bg-accent/15 text-foreground'
-                  : 'border-border bg-muted/50 text-muted-fg hover:border-foreground/40'
+                  ? 'bg-slate-900 text-white font-semibold'
+                  : 'border border-slate-200 bg-white text-slate-600 font-medium hover:border-slate-300'
               )}
             >
               {t.short}
@@ -741,12 +741,12 @@ function UploadZone({
         onClick={() => !pendingFile && inputRef.current?.click()}
         className={clsx(
           'flex flex-col items-center justify-center gap-4 rounded-2xl border-2 border-dashed p-12 text-center transition cursor-pointer',
-          dragging ? 'border-accent bg-accent/10' : 'border-2 border-foreground/30 bg-card hover:border-foreground/60',
+          dragging ? 'border-slate-900 bg-slate-50' : 'border-slate-200 bg-white hover:border-slate-300',
           pendingFile && 'pointer-events-none'
         )}
       >
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-foreground/20 bg-muted">
-          <Upload className="h-6 w-6 text-accent" />
+        <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100">
+          <Upload className="h-6 w-6 text-slate-400" />
         </div>
         <div>
           <p className="font-heading font-semibold text-foreground">Drop your CV here</p>
@@ -762,7 +762,7 @@ function UploadZone({
       </div>
 
       {pendingFile && !uploading && (
-        <div className="flex items-center gap-3 rounded-xl border-2 border-foreground bg-card p-4 shadow-soft">
+        <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-white p-4">
           <FileText className="h-5 w-5 flex-shrink-0 text-accent" />
           <div className="flex-1 min-w-0">
             <p className="truncate font-medium text-foreground">{pendingFile.name}</p>
@@ -781,7 +781,7 @@ function UploadZone({
         <button
           onClick={handleUpload}
           disabled={uploading}
-          className="btn-pop flex w-full items-center justify-center gap-2 rounded-full border-2 border-foreground bg-accent py-3 font-heading font-bold text-white shadow-pop transition hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-60"
+          className="flex w-full items-center justify-center gap-2 rounded-md bg-slate-900 py-3 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {uploading ? (
             <><Loader2 className="h-4 w-4 animate-spin" /> Analysing your CV…</>
@@ -895,12 +895,12 @@ export default function CVPage() {
   if (state === 'uploading') {
     return (
       <AppPageShell maxWidth="lg" className="flex flex-col items-center justify-center gap-6 text-center">
-        <div className="flex h-16 w-16 items-center justify-center rounded-2xl border-2 border-foreground bg-card shadow-pop">
-          <Loader2 className="h-8 w-8 animate-spin text-accent" />
+        <div className="flex h-16 w-16 items-center justify-center rounded-full bg-slate-100">
+          <Loader2 className="h-8 w-8 animate-spin text-slate-500" />
         </div>
         <div>
-          <h2 className="font-heading text-xl font-extrabold text-foreground">{uploadingMsg}</h2>
-          <p className="mt-1 text-sm text-slate-700">We are reading your CV and extracting your experiences.</p>
+          <h2 className="text-xl font-bold text-slate-900">{uploadingMsg}</h2>
+          <p className="mt-1 text-sm text-slate-500">We are reading your CV and extracting your experiences.</p>
         </div>
       </AppPageShell>
     )
@@ -909,15 +909,15 @@ export default function CVPage() {
   if (state === 'error') {
     return (
       <AppPageShell maxWidth="lg" className="py-16 text-center">
-        <div className="mb-5 flex h-14 w-14 mx-auto items-center justify-center rounded-2xl border-2 border-danger/40 bg-danger/10">
+        <div className="mb-5 flex h-14 w-14 mx-auto items-center justify-center rounded-full bg-red-50">
           <AlertCircle className="h-7 w-7 text-danger" />
         </div>
-        <h2 className="font-heading mb-2 text-xl font-extrabold text-foreground">Upload failed</h2>
-        <p className="mb-6 text-slate-700">{errorMsg}</p>
+        <h2 className="mb-2 text-xl font-bold text-slate-900">Upload failed</h2>
+        <p className="mb-6 text-slate-500">{errorMsg}</p>
         <button
           type="button"
           onClick={() => setState('empty')}
-          className="btn-pop rounded-full border-2 border-foreground bg-accent px-6 py-3 font-heading font-bold text-white shadow-pop"
+          className="rounded-md bg-slate-900 px-6 py-3 text-sm font-semibold text-white transition hover:bg-slate-800"
         >
           Try again
         </button>
@@ -928,12 +928,10 @@ export default function CVPage() {
   if (state === 'empty') {
     return (
       <AppPageShell maxWidth="xl">
-        <div className="mb-8 text-center">
-          <div className="mb-4 inline-flex items-center gap-2 rounded-full border-2 border-foreground bg-muted px-4 py-1.5 text-sm font-semibold text-foreground">
-            CV-based interview practice
-          </div>
-          <h1 className="font-heading text-3xl font-extrabold text-foreground sm:text-4xl">Upload your CV</h1>
-          <p className="mx-auto mt-3 max-w-md text-slate-700">
+        <div className="mb-8">
+          <p className="mb-1 text-[11px] font-bold uppercase tracking-[0.08em] text-slate-400">CV-based interview practice</p>
+          <h1 className="text-[28px] font-extrabold leading-tight tracking-[-0.02em] text-slate-900">Upload your CV</h1>
+          <p className="mt-3 max-w-md text-[15px] text-slate-500">
             Get questions based on your actual experience. The AI reads your CV and asks the
             questions a real interviewer would ask after reading it.
           </p>
@@ -941,35 +939,27 @@ export default function CVPage() {
 
         <UploadZone onFile={handleFile} uploading={false} />
 
-        <div className="mt-8 rounded-2xl border-2 border-foreground bg-card p-5 text-sm shadow-pop sm:p-6">
-          <p className="mb-3 font-heading text-sm font-semibold text-foreground">How it works</p>
-          <ol className="list-none space-y-3 border-l-2 border-steel/25 pl-4 text-slate-800">
-            <li className="relative pl-1">
-              <span className="absolute -left-[1.15rem] top-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-steel/30 bg-steel/10 text-[10px] font-bold text-steel">
-                1
-              </span>
-              We read your CV like a campus recruiter: experiences, projects, and a firm-style screen.
-            </li>
-            <li className="relative pl-1">
-              <span className="absolute -left-[1.15rem] top-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-steel/30 bg-steel/10 text-[10px] font-bold text-steel">
-                2
-              </span>
-              You select your target interview type (IB, PE, AM, HF, or Consulting).
-            </li>
-            <li className="relative pl-1">
-              <span className="absolute -left-[1.15rem] top-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-steel/30 bg-steel/10 text-[10px] font-bold text-steel">
-                3
-              </span>
-              The AI generates questions referencing your specific roles and bullet points.
-            </li>
-            <li className="relative pl-1">
-              <span className="absolute -left-[1.15rem] top-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-steel/30 bg-steel/10 text-[10px] font-bold text-steel">
-                4
-              </span>
-              Practice as you would in a real first-round interview.
-            </li>
-          </ol>
-          <p className="mt-4 text-xs leading-relaxed text-muted-fg">
+        <div className="mt-8 rounded-lg bg-slate-50 p-6 text-sm">
+          <p className="mb-3 text-sm font-semibold text-slate-900">How it works</p>
+          <div className="flex flex-col gap-3">
+            <div className="flex gap-3 items-start">
+              <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white mt-0.5">1</div>
+              <p className="text-sm text-slate-600 leading-relaxed">We read your CV like a campus recruiter: experiences, projects, and a firm-style screen.</p>
+            </div>
+            <div className="flex gap-3 items-start">
+              <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white mt-0.5">2</div>
+              <p className="text-sm text-slate-600 leading-relaxed">You select your target interview type (IB, PE, AM, HF, or Consulting).</p>
+            </div>
+            <div className="flex gap-3 items-start">
+              <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white mt-0.5">3</div>
+              <p className="text-sm text-slate-600 leading-relaxed">The AI generates questions referencing your specific roles and bullet points.</p>
+            </div>
+            <div className="flex gap-3 items-start">
+              <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white mt-0.5">4</div>
+              <p className="text-sm text-slate-600 leading-relaxed">Practice as you would in a real first-round interview.</p>
+            </div>
+          </div>
+          <p className="mt-3 text-xs text-slate-400">
             {user
               ? ' Signed-in users: your parsed CV is saved to your account so you can use it on any device.'
               : ' Without signing in, CV data stays in this browser only and is not synced to your account.'}
@@ -1009,7 +999,7 @@ export default function CVPage() {
           <button
             type="button"
             onClick={handleDelete}
-            className="flex items-center gap-1.5 rounded-xl border-2 border-foreground/30 px-3 py-2 text-xs font-semibold text-muted-fg transition hover:border-danger hover:text-danger"
+            className="flex items-center gap-1.5 rounded-md border border-slate-200 px-3 py-2 text-xs font-medium text-slate-500 transition hover:border-red-300 hover:text-danger"
           >
             <Trash2 className="h-3.5 w-3.5" />
             Delete
@@ -1017,7 +1007,7 @@ export default function CVPage() {
           <button
             type="button"
             onClick={() => setState('empty')}
-            className="flex items-center gap-1.5 rounded-xl border-2 border-foreground/30 px-3 py-2 text-xs font-semibold text-muted-fg transition hover:border-foreground hover:text-foreground"
+            className="flex items-center gap-1.5 rounded-md border border-slate-200 px-3 py-2 text-xs font-medium text-slate-500 transition hover:border-slate-300 hover:text-slate-900"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             Re-upload
@@ -1027,19 +1017,19 @@ export default function CVPage() {
 
       {/* Stats */}
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-xl border-2 border-foreground bg-card p-4 text-center shadow-soft">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 text-center">
           <div className="font-heading text-2xl font-extrabold text-foreground">{cvData!.experiences.length}</div>
           <div className="text-xs text-muted-fg">Experiences</div>
         </div>
-        <div className="rounded-xl border-2 border-foreground bg-card p-4 text-center shadow-soft">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 text-center">
           <div className="font-heading text-2xl font-extrabold text-foreground">{cvData!.projects.length}</div>
           <div className="text-xs text-muted-fg">Projects</div>
         </div>
-        <div className="rounded-xl border-2 border-foreground bg-card p-4 text-center shadow-soft">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 text-center">
           <div className="font-heading text-2xl font-extrabold text-foreground">{interviewableCount}</div>
           <div className="text-xs text-muted-fg">Interviewable roles</div>
         </div>
-        <div className="rounded-xl border-2 border-foreground bg-card p-4 text-center shadow-soft">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 text-center">
           <div className="font-heading text-2xl font-extrabold text-foreground">{cvData!.skills?.length ?? 0}</div>
           <div className="text-xs text-muted-fg">Skills</div>
         </div>
@@ -1053,7 +1043,7 @@ export default function CVPage() {
       <button
         type="button"
         onClick={() => router.push('/cv/practice')}
-        className="btn-pop mb-8 flex w-full items-center justify-center gap-2 rounded-full border-2 border-foreground bg-accent px-6 py-4 font-heading text-lg font-bold text-white shadow-pop"
+        className="mb-8 flex w-full items-center justify-center gap-2 rounded-md bg-slate-900 px-6 py-3.5 text-sm font-semibold text-white transition hover:bg-slate-800"
       >
         Start CV practice
         <ArrowRight className="h-5 w-5" />
@@ -1096,7 +1086,7 @@ export default function CVPage() {
           </h2>
           <div className="flex flex-wrap gap-2">
             {cvData!.skills.map((s) => (
-              <span key={s} className="rounded-lg border-2 border-foreground/20 bg-muted px-3 py-1 text-sm text-slate-800">
+              <span key={s} className="rounded-md border border-slate-200 bg-white px-3 py-1 text-sm text-slate-700">
                 {s}
               </span>
             ))}
@@ -1105,8 +1095,8 @@ export default function CVPage() {
       )}
 
       {/* Bottom CTA */}
-      <div className="mt-6 rounded-2xl border-2 border-foreground bg-card p-5 text-center shadow-pop">
-        <p className="mb-3 text-sm text-slate-700">
+      <div className="mt-6 rounded-lg border border-slate-200 bg-white p-5 text-center">
+        <p className="mb-3 text-sm text-slate-500">
           {interviewableCount} interviewable role{interviewableCount !== 1 ? 's' : ''}
           {cvData!.projects.length > 0
             ? ` · ${cvData!.projects.length} project${cvData!.projects.length !== 1 ? 's' : ''} on file`
@@ -1116,7 +1106,7 @@ export default function CVPage() {
         <button
           type="button"
           onClick={() => router.push('/cv/practice')}
-          className="btn-pop mx-auto flex items-center gap-2 rounded-full border-2 border-foreground bg-accent px-6 py-2.5 font-heading font-bold text-white shadow-pop"
+          className="mx-auto flex items-center gap-2 rounded-md bg-slate-900 px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800"
         >
           Generate my questions
           <ArrowRight className="h-4 w-4" />

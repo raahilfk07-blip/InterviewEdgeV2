@@ -892,10 +892,10 @@ function MockSession() {
   return (
     <div className="flex h-[calc(100dvh-4rem)] max-h-[calc(100dvh-4rem)] flex-col overflow-hidden bg-studio">
       {/* Top bar */}
-      <div className="flex shrink-0 items-center justify-between border-b border-white/10 bg-studio-elevated/70 px-3 py-2 backdrop-blur-sm sm:px-6 sm:py-2.5">
+      <div className="flex shrink-0 items-center justify-between border-b border-white/10 bg-studio-elevated/70 px-2 py-1.5 backdrop-blur-sm sm:px-3 sm:py-2">
         <div className="flex items-center gap-3">
           <span className="text-xs font-semibold text-slate-400">
-            Prompt {currentIndex + 1} of {questions.length}
+            <span className="hidden sm:inline">Prompt </span>{currentIndex + 1}/{questions.length}
           </span>
           {voiceWarning && (
             <span className="rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[10px] font-semibold text-warning">
@@ -917,7 +917,7 @@ function MockSession() {
               phase === 'followup_recording') && (
               <button
                 onClick={stopInterview}
-                className="rounded-full border border-danger/50 bg-danger/20 px-3 py-1 text-xs font-bold text-danger hover:bg-danger/30"
+                className="rounded-full border border-danger/50 bg-danger/20 px-2.5 py-1 sm:px-3 text-xs font-bold text-danger hover:bg-danger/30"
               >
                 Stop Interview
               </button>
@@ -934,9 +934,9 @@ function MockSession() {
       </div>
 
       {/* Video grid */}
-      <div className="grid min-h-0 flex-1 grid-rows-2 gap-2 p-2 sm:gap-3 sm:p-3 lg:grid-cols-2 lg:grid-rows-1">
+      <div className="flex min-h-0 flex-1 flex-col gap-1.5 p-1.5 sm:gap-2 sm:p-2 lg:grid lg:grid-cols-2 lg:gap-3 lg:p-3">
         {/* AI panel */}
-        <div className="relative min-h-0 overflow-hidden rounded-2xl border border-white/10 bg-slate-900/50">
+        <div className="relative overflow-hidden rounded-xl border border-white/8 bg-slate-900/50 h-28 shrink-0 sm:h-36 lg:h-auto lg:min-h-0 lg:flex-1">
           <AIInterviewer
             speaking={aiSpeaking}
             listening={phase === 'recording' || phase === 'followup_recording'}
@@ -949,7 +949,10 @@ function MockSession() {
             phase === 'followup_prep' ||
             phase === 'followup_recording') &&
             currentQuestion && (
-            <div className="absolute bottom-0 left-0 right-0 max-h-[45%] overflow-y-auto bg-gradient-to-t from-black/95 via-black/70 to-transparent p-3 sm:p-4">
+            <div className={clsx(
+              'absolute bottom-0 left-0 right-0 overflow-y-auto bg-gradient-to-t from-black/95 via-black/70 to-transparent p-3 sm:p-4 hidden lg:block',
+              currentQuestion.dealBrief ? 'max-h-[70%]' : 'max-h-[45%]'
+            )}>
               {aiSpeaking && (
                 <div className="mb-1.5 flex items-center gap-1.5">
                   <Volume2 className="h-3.5 w-3.5 text-primary-light animate-pulse" />
@@ -968,6 +971,30 @@ function MockSession() {
                   {currentQuestion.text}
                 </p>
               )}
+              {currentQuestion.dealBrief && phase === 'prep' && (
+                <div className="mt-3 rounded-lg border border-white/10 bg-white/5 p-3 backdrop-blur-sm">
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-slate-400">Deal Brief</p>
+                  <div className="space-y-1.5 text-sm text-slate-300">
+                    <p><span className="text-slate-500">Target:</span> {currentQuestion.dealBrief.target}</p>
+                    <p><span className="text-slate-500">Acquirer:</span> {currentQuestion.dealBrief.acquirer}</p>
+                    <p><span className="text-slate-500">Size:</span> {currentQuestion.dealBrief.dealSize}</p>
+                    <p><span className="text-slate-500">Sector:</span> {currentQuestion.dealBrief.sector}</p>
+                    <p><span className="text-slate-500">Structure:</span> {currentQuestion.dealBrief.structure}</p>
+                    <p><span className="text-slate-500">Multiples:</span> {currentQuestion.dealBrief.multiplesPaid}</p>
+                  </div>
+                  <div className="mt-3 border-t border-white/10 pt-3">
+                    <p className="mb-1.5 text-xs font-semibold text-slate-400">Key facts</p>
+                    <ul className="space-y-1">
+                      {currentQuestion.dealBrief.keyFacts.map((f, i) => (
+                        <li key={i} className="flex gap-2 text-xs text-slate-400">
+                          <span className="mt-1 h-1 w-1 shrink-0 rounded-full bg-slate-600" />
+                          {f}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              )}
             </div>
           )}
           <div className="absolute top-3 left-3 rounded-lg bg-black/50 px-2.5 py-1 text-xs font-medium text-slate-300 backdrop-blur-sm">
@@ -975,9 +1002,45 @@ function MockSession() {
           </div>
         </div>
 
+        {/* Deal brief — mobile only, shown during prep */}
+        {currentQuestion?.dealBrief && phase === 'prep' && (
+          <div className="shrink-0 max-h-48 overflow-y-auto rounded-lg border border-white/10 bg-white/5 p-3 lg:hidden">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-slate-400">Deal Brief</p>
+            <div className="space-y-1 text-xs text-slate-300">
+              <p><span className="text-slate-500">Target:</span> {currentQuestion.dealBrief.target}</p>
+              <p><span className="text-slate-500">Acquirer:</span> {currentQuestion.dealBrief.acquirer}</p>
+              <p><span className="text-slate-500">Size:</span> {currentQuestion.dealBrief.dealSize}</p>
+              <p><span className="text-slate-500">Sector:</span> {currentQuestion.dealBrief.sector}</p>
+              <p><span className="text-slate-500">Multiples:</span> {currentQuestion.dealBrief.multiplesPaid}</p>
+            </div>
+            <div className="mt-2 border-t border-white/10 pt-2">
+              <p className="mb-1 text-[10px] font-semibold text-slate-400">Key facts</p>
+              <ul className="space-y-0.5">
+                {currentQuestion.dealBrief.keyFacts.map((f, i) => (
+                  <li key={i} className="flex gap-1.5 text-[10px] text-slate-400">
+                    <span className="mt-1 h-1 w-1 shrink-0 rounded-full bg-slate-600" />
+                    {f}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
+
+        {/* Mobile question bar — visible below lg only */}
+        {(phase === 'prep' || phase === 'recording' || phase === 'followup_prep' || phase === 'followup_recording') && currentQuestion && (
+          <div className="shrink-0 rounded-lg bg-slate-900/60 px-3 py-2 lg:hidden">
+            <p className="text-xs leading-snug text-white/80 line-clamp-2">
+              {(phase === 'followup_prep' || phase === 'followup_recording') && followUpLine
+                ? followUpLine
+                : currentQuestion.text}
+            </p>
+          </div>
+        )}
+
         {/* User camera panel */}
         <div className={clsx(
-          'relative min-h-0 overflow-hidden rounded-2xl transition-all duration-200',
+          'relative min-h-0 flex-1 overflow-hidden rounded-xl lg:rounded-2xl transition-all duration-200',
           showEyePrompt
             ? 'border-2 border-warning shadow-[0_0_30px_rgba(245,158,11,0.35)]'
             : 'border border-white/10'
@@ -991,7 +1054,7 @@ function MockSession() {
           )}
 
           {showEyePrompt && (
-            <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-end pb-10">
+            <div className="absolute inset-x-0 bottom-0 max-h-[50%] lg:max-h-[40%] pointer-events-none flex flex-col items-center justify-end pb-10">
               <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
               <div className="relative flex items-center gap-3 rounded-2xl border border-warning/60 bg-black/85 px-5 py-3 backdrop-blur-sm animate-fade-in">
                 <Eye className="h-5 w-5 flex-shrink-0 text-warning animate-pulse" />
@@ -1004,7 +1067,7 @@ function MockSession() {
           )}
 
           {(phase === 'recording' || phase === 'followup_recording') && (
-            <div className="absolute top-3 left-3 flex items-center gap-1.5 rounded-full bg-danger/90 px-2.5 py-1 text-xs font-bold text-white backdrop-blur-sm">
+            <div className="absolute top-2 left-2 sm:top-3 sm:left-3 flex items-center gap-1.5 rounded-full bg-danger/90 px-2.5 py-1 text-xs font-bold text-white backdrop-blur-sm">
               <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
               {phase === 'followup_recording' ? 'FOLLOW-UP' : 'REC'}
             </div>
@@ -1016,7 +1079,7 @@ function MockSession() {
             modelsLoaded && (
             <div
               className={clsx(
-                'absolute top-3 right-3 flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold backdrop-blur-sm',
+                'absolute top-2 right-2 sm:top-3 sm:right-3 flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold backdrop-blur-sm',
                 liveAttentionLabel === 'on_camera' && 'bg-steel/85 text-white',
                 liveAttentionLabel === 'off_camera' && 'bg-warning/90 text-foreground',
                 liveAttentionLabel === 'drifting' && 'border border-white/20 bg-white/15 text-slate-100',
@@ -1034,26 +1097,28 @@ function MockSession() {
               {liveAttentionLabel === 'uncertain' && trackingQuality !== 'unavailable' ? '—' : `${eyeContactPercent}%`}
             </div>
           )}
-          <div className="absolute bottom-3 left-3 rounded-lg bg-black/50 px-2.5 py-1 text-xs font-medium text-slate-300 backdrop-blur-sm">
+          <div className="absolute bottom-2 left-2 sm:bottom-3 sm:left-3 rounded-lg bg-black/50 px-2.5 py-1 text-xs font-medium text-slate-300 backdrop-blur-sm">
             You
           </div>
         </div>
       </div>
 
       {/* Bottom controls */}
-      <div className="flex shrink-0 flex-col items-center gap-2 border-t border-white/5 px-3 py-2 sm:gap-3 sm:px-6 sm:py-3">
+      <div className="flex shrink-0 flex-col items-center gap-1.5 border-t border-white/8 bg-[#0b0f18]/80 px-3 py-2 backdrop-blur-md sm:gap-2 sm:px-6 sm:py-3">
         <div className="flex w-full max-w-2xl items-center justify-center">
           {phase === 'prep' && currentQuestion && (
             <div className="flex flex-col items-center gap-1.5 sm:gap-2">
-              <CountdownTimer
-                key={`prep-${currentIndex}`}
-                duration={currentQuestion.prepTime}
-                onComplete={() => setTimeout(() => { setPrepDone(true); startRecording() }, 0)}
-                phase="prep"
-                label="PREPARE"
-                paused={prepDone}
-                size={96}
-              />
+              <div className="scale-[0.8] sm:scale-100 origin-center">
+                <CountdownTimer
+                  key={`prep-${currentIndex}`}
+                  duration={currentQuestion.prepTime}
+                  onComplete={() => setTimeout(() => { setPrepDone(true); startRecording() }, 0)}
+                  phase="prep"
+                  label="PREPARE"
+                  paused={prepDone}
+                  size={96}
+                />
+              </div>
               <button
                 onClick={() => { setPrepDone(true); startRecording() }}
                 className="rounded-lg border border-white/10 px-4 py-1.5 text-xs font-semibold text-slate-300 transition hover:border-white/30 hover:text-white sm:px-5 sm:py-2"
@@ -1065,15 +1130,17 @@ function MockSession() {
 
           {phase === 'followup_prep' && currentQuestion && (
             <div className="flex flex-col items-center gap-1.5 sm:gap-2">
-              <CountdownTimer
-                key={`fuprep-${currentIndex}`}
-                duration={10}
-                onComplete={() => setTimeout(() => { setFollowUpPrepDone(true); startFollowUpRecording() }, 0)}
-                phase="prep"
-                label="PREP"
-                paused={followUpPrepDone}
-                size={96}
-              />
+              <div className="scale-[0.8] sm:scale-100 origin-center">
+                <CountdownTimer
+                  key={`fuprep-${currentIndex}`}
+                  duration={10}
+                  onComplete={() => setTimeout(() => { setFollowUpPrepDone(true); startFollowUpRecording() }, 0)}
+                  phase="prep"
+                  label="PREP"
+                  paused={followUpPrepDone}
+                  size={96}
+                />
+              </div>
               <button
                 onClick={() => { setFollowUpPrepDone(true); startFollowUpRecording() }}
                 className="rounded-lg border border-white/10 px-4 py-1.5 text-xs font-semibold text-slate-300 transition hover:border-white/30 hover:text-white sm:px-5 sm:py-2"
@@ -1085,21 +1152,23 @@ function MockSession() {
 
           {(phase === 'recording' || phase === 'followup_recording') && currentQuestion && (
             <div className="flex flex-col items-center gap-3 sm:flex-row sm:gap-6">
-              <CountdownTimer
-                key={`answer-${currentIndex}-${phase}`}
-                duration={
-                  phase === 'followup_recording'
-                    ? Math.min(60, currentQuestion.answerTime)
-                    : currentQuestion.answerTime
-                }
-                onComplete={() => setTimeout(() => stopRecording(), 0)}
-                phase="recording"
-                label={phase === 'followup_recording' ? 'FOLLOW-UP' : 'ANSWER'}
-                size={96}
-              />
+              <div className="scale-[0.8] sm:scale-100 origin-center">
+                <CountdownTimer
+                  key={`answer-${currentIndex}-${phase}`}
+                  duration={
+                    phase === 'followup_recording'
+                      ? Math.min(60, currentQuestion.answerTime)
+                      : currentQuestion.answerTime
+                  }
+                  onComplete={() => setTimeout(() => stopRecording(), 0)}
+                  phase="recording"
+                  label={phase === 'followup_recording' ? 'FOLLOW-UP' : 'ANSWER'}
+                  size={96}
+                />
+              </div>
               <button
                 onClick={stopRecording}
-                className="flex items-center gap-2 rounded-xl bg-danger px-5 py-2 text-center text-sm font-bold text-white transition hover:bg-red-400 sm:px-6 sm:py-2.5"
+                className="flex items-center gap-2 rounded-xl bg-danger px-4 py-2 text-xs font-bold text-white transition hover:bg-red-400 sm:px-5 sm:text-sm sm:py-2.5"
               >
                 <Square className="h-3.5 w-3.5 fill-white" />
                 {phase === 'followup_recording'
@@ -1116,11 +1185,11 @@ function MockSession() {
           phase === 'recording' ||
           phase === 'followup_prep' ||
           phase === 'followup_recording') && (
-          <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
+          <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
             <button
               onClick={toggleMic}
               className={clsx(
-                'flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition',
+                'flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition sm:px-4 sm:py-2 sm:text-sm',
                 micMuted
                   ? 'border-danger/50 bg-danger/10 text-danger'
                   : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/20'
@@ -1131,7 +1200,7 @@ function MockSession() {
             </button>
 
             <div className={clsx(
-              'flex items-center gap-2 rounded-xl border px-4 py-2 text-sm transition',
+              'flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs transition sm:px-4 sm:py-2 sm:text-sm',
               !modelsLoaded
                 ? 'border-white/5 text-slate-500'
                 : liveAttentionLabel === 'on_camera'

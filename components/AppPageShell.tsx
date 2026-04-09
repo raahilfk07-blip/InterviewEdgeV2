@@ -14,36 +14,31 @@ const maxWidths = {
 type MaxW = keyof typeof maxWidths
 
 /**
- * Wraps main app pages so they match the landing: cream background, subtle dot grid, consistent width.
+ * Wraps main app pages with consistent width and padding.
  */
 export function AppPageShell({
   children,
   maxWidth = '5xl',
   className,
-  withPattern = true,
 }: {
   children: React.ReactNode
   maxWidth?: MaxW
   className?: string
-  withPattern?: boolean
 }) {
   return (
     <div
       className={clsx(
-        'relative mx-auto min-h-[calc(100dvh-4rem)] px-4 py-8 sm:py-10',
+        'relative mx-auto min-h-[calc(100dvh-4rem)] px-6 py-8 sm:px-8 sm:py-10',
         maxWidths[maxWidth],
         className
       )}
     >
-      {withPattern && (
-        <div className="pointer-events-none absolute inset-0 -z-10 dot-pattern opacity-10" aria-hidden />
-      )}
       {children}
     </div>
   )
 }
 
-/** Section card — same language as home tiles: hard shadow + border */
+/** Section card — white card with subtle border */
 export function SectionCard({
   children,
   className,
@@ -58,15 +53,15 @@ export function SectionCard({
   return (
     <section
       className={clsx(
-        'rounded-2xl border-2 border-foreground bg-card p-5 shadow-pop sm:p-6',
+        'rounded-lg border border-slate-200 bg-white p-4',
         className
       )}
     >
       {eyebrow && (
-        <p className="mb-1 text-xs font-bold uppercase tracking-widest text-muted-fg">{eyebrow}</p>
+        <p className="mb-1 text-[11px] font-bold uppercase tracking-[0.08em] text-slate-400">{eyebrow}</p>
       )}
       {title && (
-        <h2 className="font-heading mb-4 text-lg font-bold text-foreground">{title}</h2>
+        <h2 className="mb-2 text-base font-bold text-slate-900">{title}</h2>
       )}
       {children}
     </section>

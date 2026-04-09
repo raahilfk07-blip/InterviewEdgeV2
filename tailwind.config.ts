@@ -14,37 +14,31 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        background: '#F4F6F9',
+        background: '#FFFFFF',
         foreground: '#0F172A',
-        muted: '#E8EDF2',
-        'muted-fg': '#64748B',
-        border: '#D1D9E3',
+        muted: '#F8FAFC',
+        'muted-fg': '#94A3B8',
+        border: '#E2E8F0',
         card: '#FFFFFF',
-        surface: '#EEF2F6',
-        bg: '#F4F6F9',
+        surface: '#F8FAFC',
+        bg: '#FFFFFF',
 
-        /** Deep navy — primary brand, headings, primary actions */
-        accent: '#1A2F45',
+        accent: '#0F172A',
         'accent-fg': '#F8FAFC',
 
-        /** Steel blue — links, focus, highlights, selected states */
+        /** Keep for session/feedback pages */
         steel: '#5B7A9C',
         'steel-light': '#7A94AF',
         'steel-muted': '#94A3B8',
 
-        primary: '#1A2F45',
+        primary: '#0F172A',
         'primary-light': '#2D4A63',
 
-        ring: '#5B7A9C',
+        ring: '#0F172A',
 
-        /** Semantic — muted, non-neon */
-        secondary: '#64748B',
-        tertiary: '#64748B',
-        quaternary: '#5B7A9C',
-
-        success: '#4A6B6E',
-        warning: '#8B7355',
-        danger: '#A85A62',
+        success: '#0F766E',
+        warning: '#CA8A04',
+        danger: '#DC2626',
 
         /** Dark “studio” session UI */
         studio: '#080C14',
@@ -55,18 +49,10 @@ const config: Config = {
         heading: ['var(--font-heading)', 'Outfit', 'system-ui', 'sans-serif'],
       },
       borderRadius: {
-        sm: '8px',
-        md: '16px',
-        lg: '24px',
         blob: '2rem 2rem 2rem 0.25rem',
       },
       boxShadow: {
-        pop: '4px 4px 0px 0px #0F172A',
-        'pop-hover': '6px 6px 0px 0px #0F172A',
-        'pop-active': '2px 2px 0px 0px #0F172A',
-        'pop-accent': '4px 4px 0px 0px #5B7A9C',
-        'pop-steel': '4px 4px 0px 0px #5B7A9C',
-        soft: '8px 8px 0px 0px #D1D9E3',
+        card: '0 1px 3px rgba(0,0,0,0.04)',
       },
       animation: {
         wiggle: 'wiggle 0.4s ease-in-out',

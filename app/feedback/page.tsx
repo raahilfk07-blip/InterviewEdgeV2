@@ -366,7 +366,7 @@ function FeedbackPage() {
   if (loadState === 'missing') {
     return (
       <AppPageShell maxWidth="lg" className="flex min-h-[50vh] flex-col items-center justify-center gap-4 text-center">
-        <div className="flex h-16 w-16 items-center justify-center rounded-2xl border-2 border-foreground bg-card shadow-pop">
+        <div className="flex h-16 w-16 items-center justify-center rounded-lg border border-slate-200 bg-white">
           <XCircle className="h-12 w-12 text-muted-fg" />
         </div>
         <h1 className="font-heading text-2xl font-extrabold text-foreground">No feedback found</h1>
@@ -377,7 +377,7 @@ function FeedbackPage() {
         <button
           type="button"
           onClick={() => router.push('/interview')}
-          className="btn-pop mt-2 rounded-2xl border-2 border-foreground bg-primary px-6 py-2.5 text-sm font-bold text-accent-fg shadow-pop"
+          className="mt-2 rounded-md bg-slate-900 px-6 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
         >
           Back to practice
         </button>
@@ -388,7 +388,7 @@ function FeedbackPage() {
   if (loadState === 'incomplete' || !response?.analysis) {
     return (
       <AppPageShell maxWidth="lg" className="flex min-h-[50vh] flex-col items-center justify-center gap-4 text-center">
-        <div className="flex h-16 w-16 items-center justify-center rounded-2xl border-2 border-warning bg-warning/10 shadow-soft">
+        <div className="flex h-16 w-16 items-center justify-center rounded-lg border border-slate-200 bg-warning/10">
           <AlertCircle className="h-12 w-12 text-warning" />
         </div>
         <h1 className="font-heading text-2xl font-extrabold text-foreground">Feedback incomplete</h1>
@@ -398,7 +398,7 @@ function FeedbackPage() {
         <button
           type="button"
           onClick={() => router.push('/interview')}
-          className="btn-pop mt-2 rounded-2xl border-2 border-foreground bg-primary px-6 py-2.5 text-sm font-bold text-accent-fg shadow-pop"
+          className="mt-2 rounded-md bg-slate-900 px-6 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
         >
           Back to practice
         </button>
@@ -466,7 +466,7 @@ function FeedbackPage() {
         </div>
       )}
       {/* ── Header ────────────────────────────────────────────────────── */}
-      <div className="mb-8 flex flex-col gap-4 rounded-2xl border-2 border-foreground bg-card p-5 shadow-pop sm:flex-row sm:items-start sm:justify-between">
+      <div className="mb-8 flex flex-col gap-4 rounded-lg border border-slate-200 bg-white p-5 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <button
             type="button"
@@ -487,7 +487,7 @@ function FeedbackPage() {
                 const nextId = shiftDrillQueue()
                 if (nextId) router.push(`/interview/session?questionId=${nextId}&source=drill`)
               }}
-              className="btn-pop flex flex-shrink-0 items-center gap-2 rounded-2xl border-2 border-foreground bg-warning/15 px-4 py-2.5 text-sm font-bold text-foreground shadow-soft"
+              className="flex flex-shrink-0 items-center gap-2 rounded-md border border-slate-200 bg-amber-50 px-4 py-2.5 text-sm font-bold text-foreground"
             >
               Next drill
               <ArrowRight className="h-4 w-4" />
@@ -500,7 +500,7 @@ function FeedbackPage() {
                 const nextId = shiftCVMockQueue(scopeId)
                 if (nextId) router.push(`/interview/session?questionId=${nextId}&source=cv`)
               }}
-              className="btn-pop flex flex-shrink-0 items-center gap-2 rounded-2xl border-2 border-foreground bg-primary px-4 py-2.5 text-sm font-bold text-accent-fg shadow-pop"
+              className="flex flex-shrink-0 items-center gap-2 rounded-md bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
             >
               Next CV question
               <ArrowRight className="h-4 w-4" />
@@ -509,7 +509,7 @@ function FeedbackPage() {
           <button
             type="button"
             onClick={() => router.push(`/interview/session?questionId=${question.id}`)}
-            className="btn-pop flex flex-shrink-0 items-center gap-2 rounded-2xl border-2 border-foreground bg-card px-4 py-2.5 text-sm font-bold text-foreground shadow-pop"
+            className="flex flex-shrink-0 items-center gap-2 rounded-md border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-foreground hover:bg-slate-50"
           >
             <RefreshCw className="h-4 w-4" />
             Retry question
@@ -518,7 +518,7 @@ function FeedbackPage() {
       </div>
 
       {/* ── Score Overview ────────────────────────────────────────────── */}
-      <div className="mb-6 rounded-2xl border-2 border-foreground bg-card p-6 shadow-soft">
+      <div className="mb-6 rounded-lg border border-slate-200 bg-white p-6">
         <div className="flex flex-wrap items-center justify-center gap-6 lg:flex-nowrap">
           <div className="flex flex-col items-center gap-3">
             <ScoreRing score={overallScore} label="Overall Score" subLabel="Weighted" size={110} />
@@ -532,7 +532,7 @@ function FeedbackPage() {
       </div>
 
       {/* ── How you were read + debrief ─────────────────────────────── */}
-      <div className="mb-6 rounded-2xl border-2 border-accent/25 bg-gradient-to-br from-accent/[0.06] to-card p-5 shadow-soft sm:p-6">
+      <div className="mb-6 rounded-2xl border-2 border-accent/25 bg-gradient-to-br from-accent/[0.06] to-card p-5 sm:p-6">
         <div className="mb-4 border-b border-accent/15 pb-3">
           <div className="flex items-center gap-2 font-heading text-xs font-bold uppercase tracking-[0.14em] text-accent">
             <Zap className="h-4 w-4 shrink-0" aria-hidden />
@@ -545,7 +545,7 @@ function FeedbackPage() {
 
         <div className="mb-4 flex flex-wrap items-center gap-2">
           {analysis.answerClassification && (
-            <span className="rounded-full border-2 border-foreground/10 bg-card px-3 py-1 text-xs font-bold text-foreground shadow-soft">
+            <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-bold text-foreground">
               {formatAnswerClassification(String(analysis.answerClassification))}
             </span>
           )}
@@ -576,7 +576,7 @@ function FeedbackPage() {
         )}
 
         {analysis.followUpRecommended && analysis.followUpQuestion && (
-          <div className="mb-4 rounded-xl border-2 border-border bg-muted/40 px-4 py-3 shadow-soft">
+          <div className="mb-4 rounded-xl border-2 border-border bg-muted/40 px-4 py-3">
             <p className={`${memo.kicker} mb-1`}>In-room follow-up</p>
             <p className={`${memo.body} text-foreground`}>{analysis.followUpQuestion}</p>
             {analysis.followUpMode && String(analysis.followUpMode) !== 'none' && (
@@ -642,7 +642,7 @@ function FeedbackPage() {
           )}
 
           {/* Transcript */}
-          <div className="rounded-2xl border-2 border-foreground bg-card p-5 shadow-soft">
+          <div className="rounded-lg border border-slate-200 bg-white p-5">
             <h2 className="mb-4 flex items-center gap-2 font-heading text-sm font-bold text-foreground">
               <MessageSquare className="h-4 w-4 text-accent" aria-hidden />
               Your transcript
@@ -655,7 +655,7 @@ function FeedbackPage() {
 
           {/* Timestamped feedback */}
           {analysis.timestampedFeedback.length > 0 && (
-            <div className="rounded-2xl border-2 border-foreground bg-card p-5 shadow-soft">
+            <div className="rounded-lg border border-slate-200 bg-white p-5">
               <h2 className="mb-4 flex items-center gap-2 font-heading text-sm font-bold text-foreground">
                 <Clock className="h-4 w-4 text-accent" />
                 Timestamped feedback
@@ -679,7 +679,7 @@ function FeedbackPage() {
 
           {/* Model answer — only shown when one exists (not for CV-based questions) */}
           {question.modelAnswer ? (
-            <div className="rounded-2xl border-2 border-foreground bg-card p-5 shadow-soft">
+            <div className="rounded-lg border border-slate-200 bg-white p-5">
               <button
                 type="button"
                 onClick={() => setShowModelAnswer((v) => !v)}
@@ -736,7 +736,7 @@ function FeedbackPage() {
               )}
             </div>
           ) : (
-            <div className="rounded-2xl border border-border bg-muted/30 p-5 shadow-soft">
+            <div className="rounded-2xl border border-border bg-muted/30 p-5">
               <p className="text-sm leading-relaxed text-muted-fg">
                 No benchmark script for this prompt (e.g. CV-generated). The &ldquo;Benchmark gap&rdquo; in the debrief
                 above is still your comparison to a top-decile answer for this seat.
@@ -748,7 +748,7 @@ function FeedbackPage() {
         {/* ── Right Column ────────────────────────────────────────────── */}
         <div className="flex flex-col gap-6 lg:col-span-2">
           {/* Camera alignment / gaze */}
-          <div className="rounded-2xl border-2 border-foreground bg-card p-5 shadow-soft">
+          <div className="rounded-lg border border-slate-200 bg-white p-5">
             <h2 className="mb-4 flex items-center gap-2 font-heading text-sm font-bold text-foreground">
               <Eye className="h-4 w-4 text-accent" />
               {eyeFeedbackFromSummary?.headline ?? 'Camera alignment'}
@@ -796,7 +796,7 @@ function FeedbackPage() {
           </div>
 
           {/* Speaking stats */}
-          <div className="rounded-2xl border-2 border-foreground bg-card p-5 shadow-soft">
+          <div className="rounded-lg border border-slate-200 bg-white p-5">
             <h2 className="mb-4 font-heading text-sm font-bold text-foreground">Speaking stats</h2>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <Stat
@@ -835,7 +835,7 @@ function FeedbackPage() {
           </div>
 
           {/* Strengths + Improvements */}
-          <div className="rounded-2xl border-2 border-foreground bg-card p-5 shadow-soft sm:p-6">
+          <div className="rounded-lg border border-slate-200 bg-white p-5 sm:p-6">
             <h2 className="mb-5 border-b border-border pb-3 font-heading text-sm font-bold text-foreground">
               What went well / what to improve
             </h2>

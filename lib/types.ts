@@ -1,5 +1,5 @@
 export type InterviewType = 'IB' | 'PE' | 'AM' | 'HF' | 'Consulting'
-export type QuestionCategory = 'Technical' | 'Behavioural' | 'Fit' | 'Commercial'
+export type QuestionCategory = 'Technical' | 'Behavioural' | 'Fit' | 'Commercial' | 'Case' | 'Deal'
 export type Difficulty = 'Easy' | 'Medium' | 'Hard'
 
 /** CV practice: why the interviewer is asking — distinct from bank category */
@@ -40,6 +40,18 @@ export interface Question {
   targetLabel?: string | null
   /** CV-only: first-round vs final-style intensity hint */
   roundStyle?: 'first' | 'final' | null
+  /** Deal brief context for Deal Discussion questions */
+  dealBrief?: {
+    target: string
+    acquirer: string
+    dealSize: string
+    announced: string
+    sector: string
+    rationale: string
+    structure: string
+    multiplesPaid: string
+    keyFacts: string[]
+  }
 }
 
 export interface FillerWords {

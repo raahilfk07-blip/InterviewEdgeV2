@@ -179,7 +179,7 @@ export default function CVPracticePage() {
       .map((e) => e.company)
     return (
       <AppPageShell maxWidth="lg" className="flex flex-col items-center justify-center gap-6 text-center">
-        <div className="flex h-16 w-16 items-center justify-center rounded-2xl border-2 border-foreground bg-card shadow-pop">
+        <div className="flex h-16 w-16 items-center justify-center rounded-lg border border-slate-200 bg-white">
           <Loader2 className="h-8 w-8 animate-spin text-accent" />
         </div>
         <div>
@@ -204,7 +204,7 @@ export default function CVPracticePage() {
         <button
           type="button"
           onClick={() => setState('setup')}
-          className="btn-pop rounded-full border-2 border-foreground bg-accent px-6 py-3 font-heading font-bold text-white shadow-pop"
+          className="rounded-md bg-slate-900 px-6 py-3 text-sm font-semibold text-white"
         >
           Try again
         </button>
@@ -233,7 +233,7 @@ export default function CVPracticePage() {
           <button
             type="button"
             onClick={generateQuestions}
-            className="flex flex-shrink-0 items-center gap-2 rounded-full border-2 border-foreground bg-card px-4 py-2.5 text-sm font-semibold text-foreground shadow-soft transition hover:bg-muted"
+            className="flex flex-shrink-0 items-center gap-2 rounded-full border border-slate-200 bg-card px-4 py-2.5 text-sm font-semibold text-foreground transition hover:bg-slate-50"
           >
             <RefreshCw className="h-4 w-4" />
             Regenerate
@@ -243,7 +243,7 @@ export default function CVPracticePage() {
         <button
           type="button"
           onClick={startFullMock}
-          className="btn-pop mb-6 flex w-full items-center justify-center gap-2 rounded-full border-2 border-foreground bg-accent px-6 py-4 font-heading text-base font-bold text-white shadow-pop"
+          className="mb-6 flex w-full items-center justify-center gap-2 rounded-md bg-slate-900 px-6 py-4 text-sm font-semibold text-white"
         >
           <Zap className="h-5 w-5" />
           Start full mock ({questions.length} questions in sequence)
@@ -262,8 +262,8 @@ export default function CVPracticePage() {
               <div
                 key={q.id}
                 className={clsx(
-                  'rounded-2xl border-2 bg-card p-5 shadow-soft transition hover:shadow-pop',
-                  isProbe ? 'border-warning/40' : 'border-foreground',
+                  'rounded-2xl border bg-card p-5 transition',
+                  isProbe ? 'border-warning/40' : 'border-slate-200',
                   isFinal && 'ring-1 ring-steel/30'
                 )}
               >
@@ -346,7 +346,7 @@ export default function CVPracticePage() {
                   <button
                     type="button"
                     onClick={() => startQuestion(q.id)}
-                    className="flex flex-shrink-0 items-center gap-1.5 rounded-full border-2 border-foreground bg-accent/10 px-3 py-2 text-sm font-bold text-accent hover:bg-accent/20"
+                    className="flex flex-shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-bold text-accent hover:bg-slate-100"
                   >
                     <Play className="h-3.5 w-3.5" />
                     Practice
@@ -399,9 +399,9 @@ export default function CVPracticePage() {
             type="button"
             onClick={() => setSelectedType(t.value)}
             className={clsx(
-              'btn-pop flex items-center gap-4 rounded-2xl border-2 p-5 text-left transition',
+              'flex items-center gap-4 rounded-2xl border p-5 text-left transition',
               selectedType === t.value
-                ? 'border-foreground bg-accent/10 shadow-pop'
+                ? 'border-slate-200 bg-accent/10'
                 : 'border-foreground/25 bg-card hover:border-foreground/50'
             )}
           >
@@ -425,7 +425,7 @@ export default function CVPracticePage() {
               <div className="text-sm text-slate-600">{t.description}</div>
             </div>
             {selectedType === t.value && (
-              <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full border-2 border-foreground bg-accent">
+              <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-slate-900">
                 <span className="text-xs font-black text-white">✓</span>
               </div>
             )}
@@ -437,7 +437,7 @@ export default function CVPracticePage() {
         type="button"
         onClick={generateQuestions}
         disabled={!selectedType}
-        className="btn-pop mt-6 flex w-full items-center justify-center gap-2 rounded-full border-2 border-foreground bg-accent py-4 font-heading text-base font-bold text-white shadow-pop disabled:cursor-not-allowed disabled:opacity-40"
+        className="mt-6 flex w-full items-center justify-center gap-2 rounded-md bg-slate-900 py-4 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
       >
         Generate my questions
         <ArrowRight className="h-5 w-5" />

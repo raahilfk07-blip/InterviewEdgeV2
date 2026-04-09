@@ -22,8 +22,8 @@ export function Navbar() {
   }, [pathname])
 
   return (
-    <nav className="fixed left-0 right-0 top-0 z-50 border-b border-border bg-background/90 backdrop-blur-sm">
-      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4">
+    <nav className="fixed left-0 right-0 top-0 z-50 border-b border-slate-200 bg-white/90 backdrop-blur-sm">
+      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6 sm:px-8">
         <Link href="/" className="flex flex-shrink-0 items-center gap-2">
           <BrandLogo />
         </Link>
@@ -48,7 +48,7 @@ export function Navbar() {
                 </span>
                 <button
                   onClick={signOut}
-                  className="rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+                  className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
                 >
                   Sign Out
                 </button>
@@ -56,7 +56,7 @@ export function Navbar() {
             ) : (
               <Link
                 href="/auth/login"
-                className="ml-2 rounded-full bg-foreground px-4 py-1.5 text-xs font-heading font-bold text-background shadow-sm transition hover:bg-slate-900"
+                className="ml-2 rounded-md bg-slate-900 px-4 py-1.5 text-sm font-medium text-white transition hover:bg-slate-800"
               >
                 Sign In
               </Link>
@@ -73,13 +73,13 @@ export function Navbar() {
             </div>
           )}
           {!loading && !user && (
-            <Link href="/auth/login" className="btn-pop rounded-full border-2 border-foreground bg-accent px-3 py-1.5 text-xs font-heading font-bold text-accent-fg shadow-pop">
+            <Link href="/auth/login" className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-slate-800">
               Sign In
             </Link>
           )}
           <button
             onClick={() => setMobileOpen((v) => !v)}
-            className="rounded-full border-2 border-foreground bg-card p-1.5 text-foreground shadow-pop"
+            className="rounded-md border border-slate-200 bg-white p-1.5 text-slate-900"
           >
             {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
@@ -88,7 +88,7 @@ export function Navbar() {
 
       {/* Mobile dropdown */}
       {mobileOpen && (
-        <div className="animate-slide-up border-t-2 border-border bg-background px-4 py-3 sm:hidden">
+        <div className="animate-slide-up border-t border-slate-200 bg-white px-4 py-3 sm:hidden">
           <div className="flex flex-col gap-1">
             <MobileNavLink href="/interview" active={pathname.startsWith('/interview')} onClick={() => setMobileOpen(false)}>Practice</MobileNavLink>
             <MobileNavLink href="/mock" active={pathname.startsWith('/mock')} onClick={() => setMobileOpen(false)}>Mock Interview</MobileNavLink>
@@ -100,7 +100,7 @@ export function Navbar() {
             </MobileNavLink>
             <MobileNavLink href="/dashboard" active={pathname.startsWith('/dashboard')} onClick={() => setMobileOpen(false)}>Progress</MobileNavLink>
             {!loading && user && (
-              <div className="mt-2 flex items-center gap-2 rounded-xl border-2 border-border bg-muted/40 px-3 py-2">
+              <div className="mt-2 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
                 <UserAvatar user={user} size="md" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold text-foreground">{userDisplayName(user)}</p>
@@ -126,8 +126,8 @@ function NavLink({ href, active, children }: { href: string; active: boolean; ch
     <Link
       href={href}
       className={clsx(
-        'btn-pop rounded-full px-4 py-1.5 text-sm transition',
-        active ? 'bg-accent text-white font-semibold shadow-pop-active' : 'text-foreground/70 hover:text-foreground hover:bg-muted'
+        'rounded-md px-4 py-1.5 text-sm transition',
+        active ? 'bg-slate-900 text-white font-medium' : 'text-slate-500 font-medium hover:text-slate-900'
       )}
     >
       {children}
@@ -141,8 +141,8 @@ function MobileNavLink({ href, active, children, onClick }: { href: string; acti
       href={href}
       onClick={onClick}
       className={clsx(
-        'btn-pop rounded-full px-3 py-2 text-sm transition',
-        active ? 'bg-accent font-semibold text-white shadow-pop-active' : 'text-foreground/70 hover:bg-muted hover:text-foreground'
+        'rounded-md px-3 py-2 text-sm transition',
+        active ? 'bg-slate-900 font-medium text-white' : 'text-slate-500 font-medium hover:bg-slate-50 hover:text-slate-900'
       )}
     >
       {children}

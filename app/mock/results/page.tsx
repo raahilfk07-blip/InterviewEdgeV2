@@ -37,7 +37,7 @@ function QuestionAccordion({ response, index, expanded, onToggle }: {
   const scoreColor = overallScore >= 7 ? 'text-steel' : overallScore >= 5 ? 'text-warning' : 'text-danger'
 
   return (
-    <div className="rounded-xl border-2 border-border bg-card shadow-soft overflow-hidden">
+    <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
       {/* Header */}
       <button
         onClick={onToggle}
@@ -256,7 +256,7 @@ function MockResults() {
       </div>
 
       {/* Hero score */}
-      <div className="mb-8 rounded-xl border-2 border-foreground bg-card p-8 text-center shadow-pop">
+      <div className="mb-8 rounded-lg border border-slate-200 bg-white p-8 text-center">
         <p className="mb-2 text-sm font-bold uppercase tracking-widest text-muted-fg">Mock Interview Complete</p>
         <div className={clsx('text-7xl font-black mb-2', gradeColor)}>
           {aggregate.overall.toFixed(1)}
@@ -274,19 +274,19 @@ function MockResults() {
 
       {/* Stats */}
       <div className="mb-6 grid grid-cols-3 gap-4">
-        <div className="rounded-xl border-2 border-border bg-card p-4 text-center shadow-soft">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 text-center">
           <Eye className="mx-auto mb-2 h-5 w-5 text-accent" />
           <div className={clsx('text-2xl font-black', aggregate.eyeContact >= 80 ? 'text-steel' : 'text-warning')}>
             {aggregate.eyeContact}%
           </div>
           <div className="text-xs text-muted-fg">Eye Contact</div>
         </div>
-        <div className="rounded-xl border-2 border-border bg-card p-4 text-center shadow-soft">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 text-center">
           <Trophy className="mx-auto mb-2 h-5 w-5 text-tertiary" />
           <div className="text-2xl font-black text-steel">{bestQ?.analysis?.overallScore?.toFixed(1) ?? 'N/A'}</div>
           <div className="text-xs text-muted-fg">Best Question</div>
         </div>
-        <div className="rounded-xl border-2 border-border bg-card p-4 text-center shadow-soft">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 text-center">
           <RefreshCw className="mx-auto mb-2 h-5 w-5 text-warning" />
           <div className="text-2xl font-black text-warning">{worstQ?.analysis?.overallScore?.toFixed(1) ?? 'N/A'}</div>
           <div className="text-xs text-muted-fg">Needs Work</div>
@@ -311,13 +311,13 @@ function MockResults() {
       <div className="flex flex-col gap-3 sm:flex-row">
         <button
           onClick={() => router.push('/mock')}
-          className="btn-pop flex flex-1 items-center justify-center gap-2 rounded-full border-2 border-foreground bg-accent py-3.5 font-heading font-bold text-white shadow-pop hover:bg-accent/80 transition"
+          className="flex flex-1 items-center justify-center gap-2 rounded-md bg-slate-900 py-3.5 text-sm font-semibold text-white hover:bg-slate-800 transition"
         >
           <RefreshCw className="h-4 w-4" />New Mock Interview
         </button>
         <Link
           href="/dashboard"
-          className="btn-pop flex flex-1 items-center justify-center gap-2 rounded-full border-2 border-foreground bg-transparent py-3.5 font-heading font-semibold text-foreground shadow-pop hover:bg-tertiary transition"
+          className="flex flex-1 items-center justify-center gap-2 rounded-md border border-slate-200 bg-white py-3.5 text-sm font-semibold text-foreground hover:bg-slate-50 transition"
         >
           <TrendingUp className="h-4 w-4" />View My Progress
         </Link>
